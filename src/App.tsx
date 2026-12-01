@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Link,
   Navigate,
@@ -31,26 +31,58 @@ import { Testing, AutoCheck } from './pages/Testing';
 import { WidgetPage, WidgetDemo } from './pages/Widget';
 import { Statistics, Inbox, Platform, Partner } from './pages/Account';
 import { AccountSettings } from './pages/AccountSettings';
-import { Tokens } from './pages/Tokens';
+import { PackageOperator, Tokens, useBalance } from './pages/Tokens';
 import { Support } from './pages/Support';
 import { AuthProvider, useSession } from './auth/AuthProvider';
 import { authErrorMessage } from './auth/api';
 import { ApiError } from './api';
+import { cabinetError } from './api/cabinet';
+import { packagesApi } from './api/packages';
+import type { Balance } from './api/packages';
 import { projectErrorMessage } from './api/agents';
 const nav = [
   { to: '/app', label: 'Проекты', icon: LayoutGrid, end: true },
   { to: '/app/statistics', label: 'Общая статистика', icon: ChartNoAxesColumn },
-  { to: '/app/tokens', label: 'Токены', icon: Database },
+  { to: '/app/tokens', label: 'Обращения', icon: Database },
   { to: '/app/support', label: 'Поддержка', icon: Headphones },
 ];
 function Shell() {
+  const { user } = useSession();
+  return <Cabinet key={JSON.stringify([user?.id, user?.accountId, user?.role])} />;
+}
+
+function Cabinet() {
   const { db, toast, projectsStatus } = useStore();
-  const { logout } = useSession();
+  const { logout, user, status } = useSession();
   const [menu, setMenu] = useState(false);
   const [create, setCreate] = useState(false);
   const [profile, setProfile] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const location = useLocation();
+  const [balance, setBalance] = useState<Balance | null>(null);
+  const [balanceError, setBalanceError] = useState('');
+  const [balanceVersion, setBalanceVersion] = useState(0);
+  const canManage = user?.role === 'owner' || user?.role === 'admin';
+  useEffect(() => {
+    if (status !== 'authenticated' || !canManage) return;
+    const controller = new AbortController();
+    void packagesApi
+      .balance(controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (result.account_id !== user?.accountId)
+          throw new ApiError(502, 'Сервер вернул баланс другой компании.');
+        setBalance(result);
+        setBalanceError('');
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setBalance(null);
+        setBalanceError(cabinetError(error));
+      });
+    return () => controller.abort();
+  }, [balanceVersion, status, canManage, user?.accountId, location.pathname]);
+  const refresh = useCallback(() => setBalanceVersion((value) => value + 1), []);
   if (!db.user)
     return <Navigate to="/login" state={{ from: location.pathname + location.search }} replace />;
   return (
@@ -146,7 +178,7 @@ function Shell() {
                 : location.pathname === '/app/settings'
                   ? 'Настройки аккаунта'
                   : location.pathname === '/app/tokens'
-                    ? 'Токены и оплата'
+                    ? 'Обращения'
                     : nav.find((n) => n.to === location.pathname)?.label || 'Главная'}
             </span>
           </div>
@@ -158,9 +190,9 @@ function Shell() {
             >
               <Bell size={20} />
             </Link>
-            <Link className="topbar__balance" to="/app/tokens" aria-label="Баланс токенов">
+            <Link className="topbar__balance" to="/app/tokens" aria-label="Баланс обращений">
               <Database size={19} />
-              {db.balance.toLocaleString('ru-RU')}
+              {balance?.remaining_requests.toLocaleString('ru-RU') ?? '—'}
               <ChevronRight size={16} />
             </Link>
             <Link
@@ -185,13 +217,14 @@ function Shell() {
             </Button>
           </div>
         </header>
-        <Outlet />
+        <Outlet context={{ balance, balanceError, refresh, canManage }} />
       </main>
       {create && <ProjectForm onClose={() => setCreate(false)} />}
     </div>
   );
 }
 export function ProjectLayout() {
+  const balance = useBalance();
   const { db, remoteProjects, projectsStatus, loadProject } = useStore();
   const { id } = useParams();
   const project = db.projects.find((p) => p.id === id);
@@ -298,7 +331,7 @@ export function ProjectLayout() {
           ))}
         </div>
       )}
-      <Outlet />
+      <Outlet context={balance} />
     </>
   );
 }
@@ -325,6 +358,7 @@ export function App() {
               <Route path="statistics" element={<Statistics />} />
               <Route path="inbox" element={<Inbox />} />
               <Route path="tokens" element={<Tokens />} />
+              <Route path="platform/package-requests" element={<PackageOperator />} />
               <Route path="support" element={<Support />} />
               <Route path="settings" element={<AccountSettings />} />
               <Route path="audit" element={<Platform />} />

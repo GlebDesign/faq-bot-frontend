@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Check, Send, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { Send } from 'lucide-react';
 import { useStore } from '../store';
 import { Badge, Button, Heading, Modal, Panel, Progress, Select } from '../ui';
-import type { Message } from '../types';
+import { useSession } from '../auth/AuthProvider';
+import { ApiError } from '../api';
+import { cabinetError, operationKey } from '../api/cabinet';
+import { useRetry } from '../api/retry';
+import { chatApi } from '../api/chat';
+import type { ChatMessage, ChatReply, ChatStatus, Conversation } from '../api/chat';
+import { useBalance } from './Tokens';
 export function demoAnswer(question: string) {
   const q = question.toLowerCase();
   if (/возврат|вернуть/.test(q))
@@ -20,159 +26,384 @@ export function demoAnswer(question: string) {
     text: 'В базе знаний нет подходящей информации. Добавьте материал по этому вопросу или оставьте заявку специалисту.',
   };
 }
+const chatStatuses: Record<ChatStatus, string> = {
+  accepted: 'Запрос принят. Ожидаем ответ…',
+  generating: 'Агент готовит ответ…',
+  completed: 'Ответ получен',
+  no_answer: 'Ответ не найден',
+  failed: 'Ответ недоступен',
+  cancelled: 'Запрос отменён',
+};
+
 export function Testing() {
   const { id } = useParams();
-  const { db, toast } = useStore();
-  const key = `faq-test-${id}`;
-  const [messages, setMessages] = useState<Message[]>(() => {
-    try {
-      return (
-        JSON.parse(sessionStorage.getItem(key) || 'null') || [
-          { id: '1', role: 'visitor', text: 'Какие условия возврата товара?' },
-          { id: '2', role: 'bot', ...demoAnswer('возврат') },
-        ]
-      );
-    } catch {
-      return [];
-    }
-  });
-  const [busy, setBusy] = useState(false);
-  const [source, setSource] = useState('');
-  const last = useRef<HTMLDivElement>(null);
+  const { user } = useSession();
+  if (!id) return null;
+  const scope = JSON.stringify([user?.id, user?.accountId, id]);
+  return <TestChat key={scope} agent={id} scope={scope} />;
+}
+
+function TestChat({ agent, scope }: { agent: string; scope: string }) {
+  const { refresh } = useBalance();
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [selection, setSelection] = useState('');
+  const [listError, setListError] = useState('');
+  const [listAttempt, setListAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [creation, saveCreation] = useRetry<{ key: string }>(`faq-create-dialog:${scope}`);
+  const [createError, setCreateError] = useState('');
+
   useEffect(() => {
-    sessionStorage.setItem(key, JSON.stringify(messages));
-    last.current?.scrollIntoView({ block: 'nearest' });
-  }, [messages, key]);
+    const controller = new AbortController();
+    setLoading(true);
+    setListError('');
+    void chatApi
+      .conversations(agent, controller.signal)
+      .then((items) => {
+        if (controller.signal.aborted) return;
+        setConversations(items);
+        setSelection((previous) =>
+          items.some((item) => item.id === previous) ? previous : (items[0]?.id ?? ''),
+        );
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setConversations([]);
+        setSelection('');
+        setListError(cabinetError(error));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [agent, listAttempt]);
+
+  async function create() {
+    const key = creation?.key ?? operationKey();
+    saveCreation({ key });
+    setCreateError('');
+    setCreating(true);
+    try {
+      const item = await chatApi.create(agent, key);
+      setConversations((items) => [item, ...items.filter((other) => other.id !== item.id)]);
+      setSelection(item.id);
+      saveCreation(undefined, key);
+    } catch (error) {
+      setCreateError(cabinetError(error));
+    } finally {
+      setCreating(false);
+    }
+  }
+
   return (
     <>
       <Heading
         title="Проверка ответов"
-        sub="Проверьте ответы вручную или запустите автоматический тест из 10 вопросов"
+        sub="Диалоги тестового чата"
+        action={
+          <Link className="button button--secondary" to={`/app/projects/${agent}/auto-check`}>
+            Демо автопроверки
+          </Link>
+        }
       />
-      <div className="testing__grid">
-        <Panel className="testing__chat">
-          <div className="layout-row layout-row--between">
-            <div>
-              <h3>Тестовый чат</h3>
-              <p className="text text--small text--muted">Проверьте несколько типовых вопросов</p>
-            </div>
-            <Link
-              className="button button--primary button--compact"
-              to={`/app/projects/${id}/auto-check`}
-            >
-              Автопроверка
-            </Link>
-          </div>
-          <div className="conversation conversation--test" aria-live="polite">
-            {messages.map((m) => (
-              <div
-                key={m.id}
-                className={`bubble ${m.role === 'visitor' ? 'bubble--user' : 'bubble--bot'}`}
-              >
-                {m.role === 'bot' && (
-                  <b className="text text--small">{db.projects.find((p) => p.id === id)?.name}</b>
-                )}
-                <p>{m.text}</p>
-                {m.source && (
-                  <button className="source" onClick={() => setSource(m.source!)}>
-                    Источник: {m.source} · Открыть →
-                  </button>
-                )}
-                {m.role === 'bot' && (
-                  <div className="layout-row feedback">
-                    {(['up', 'down'] as const).map((v) => (
-                      <button
-                        className={`icon-button ${m.feedback === v ? 'text text--accent' : ''}`}
-                        key={v}
-                        aria-label={v === 'up' ? 'Помогло' : 'Не помогло'}
-                        onClick={() => {
-                          setMessages((prev) =>
-                            prev.map((x) => (x.id === m.id ? { ...x, feedback: v } : x)),
-                          );
-                          toast('Оценка сохранена');
-                        }}
-                      >
-                        {v === 'up' ? <ThumbsUp size={15} /> : <ThumbsDown size={15} />}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-            {busy && <span className="text text--small text--muted">Агент готовит ответ…</span>}
-            <div ref={last} />
-          </div>
-          <form
-            className="composer"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const form = e.currentTarget;
-              const text = String(new FormData(form).get('message')).trim();
-              if (!text || busy) return;
-              setMessages((p) => [...p, { id: crypto.randomUUID(), role: 'visitor', text }]);
-              form.reset();
-              setBusy(true);
-              await new Promise((r) => setTimeout(r, 600));
-              setMessages((p) => [
-                ...p,
-                { id: crypto.randomUUID(), role: 'bot', ...demoAnswer(text) },
-              ]);
-              setBusy(false);
+      <Panel className="testing__chat">
+        <div className="layout-row layout-row--between">
+          <h3>Тестовый чат</h3>
+          <Button
+            type="button"
+            disabled={loading || creating || !!listError}
+            onClick={() => void create()}
+          >
+            {creation && !creating ? 'Повторить создание' : 'Новый диалог'}
+          </Button>
+        </div>
+        {loading && <p role="status">Загружаем диалоги…</p>}
+        {listError && (
+          <>
+            <p role="alert">{listError}</p>
+            <Button onClick={() => setListAttempt((value) => value + 1)}>Повторить загрузку</Button>
+          </>
+        )}
+        {createError && <p role="alert">{createError}</p>}
+        {creation && !creating && (
+          <Button
+            variant="secondary"
+            onClick={() => {
+              saveCreation(undefined, creation.key);
+              setCreateError('');
             }}
           >
-            <input
-              aria-label="Тестовый вопрос"
-              name="message"
-              placeholder="Задайте вопрос агенту…"
-              required
-              autoComplete="off"
-            />
-            <Button variant="dark" disabled={busy}>
-              <Send size={16} />
-              <span>Отправить</span>
-            </Button>
-          </form>
-        </Panel>
-        <Panel>
-          <h3>Проверьте качество</h3>
-          <p className="text text--small text--muted">Перед переходом к виджету убедитесь, что:</p>
-          <div className="checklist">
-            {[
-              'Ответ соответствует вопросу',
-              'Формулировка понятна',
-              'Источник указан корректно',
-            ].map((t) => (
-              <div className="layout-row" key={t}>
-                <Check size={17} />
-                {t}
-              </div>
+            Отказаться от повтора создания
+          </Button>
+        )}
+        {!loading &&
+          !listError &&
+          (conversations.length ? (
+            <>
+              <label className="field">
+                <span>Диалог</span>
+                <select
+                  aria-label="Диалог"
+                  value={selection}
+                  onChange={(event) => setSelection(event.target.value)}
+                >
+                  {conversations.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {new Date(item.created_at).toLocaleString('ru-RU')} · {item.id.slice(0, 8)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {selection && (
+                <ChatHistory
+                  key={selection}
+                  agent={agent}
+                  id={selection}
+                  storageKey={`faq-chat-retry:${scope}:${selection}`}
+                  onResult={refresh}
+                />
+              )}
+            </>
+          ) : (
+            <p>Создайте диалог, чтобы задать вопрос.</p>
+          ))}
+      </Panel>
+    </>
+  );
+}
+
+type SendAttempt = { text: string; key: string; messageID?: string };
+
+function ChatHistory({
+  agent,
+  id,
+  storageKey,
+  onResult,
+}: {
+  agent: string;
+  id: string;
+  storageKey: string;
+  onResult: () => void;
+}) {
+  const [history, setHistory] = useState<ChatMessage[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [historyError, setHistoryError] = useState('');
+  const [version, setVersion] = useState(0);
+  const [message, setMessage] = useState('');
+  const [sending, setSending] = useState(false);
+  const [attempt, saveAttempt] = useRetry<SendAttempt>(storageKey);
+  const [response, setResponse] = useState<{ text: string; reply: ChatReply }>();
+  const reply = response?.reply;
+  const last = useRef<HTMLDivElement>(null);
+  const [sendError, setSendError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setHistoryError('');
+    void chatApi
+      .history(id, controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setHistory(items.reverse());
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setHistory([]);
+        setResponse(undefined);
+        setHistoryError(cabinetError(error));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [id, version]);
+
+  const saved = history.find((item) => item.id === (reply?.message_id ?? attempt?.messageID));
+  const settled = saved && saved.status !== 'accepted' && saved.status !== 'generating';
+
+  useEffect(() => {
+    if (!settled || !attempt || saved.id !== attempt.messageID) return;
+    saveAttempt(undefined, attempt.key);
+    setSendError('');
+    onResult();
+  }, [settled, saved, attempt, saveAttempt, onResult]);
+
+  useEffect(() => {
+    last.current?.scrollIntoView({ block: 'nearest' });
+  }, [history, reply]);
+
+  async function send() {
+    const current = attempt ?? { text: message, key: operationKey() };
+    if (!current.text.trim() || [...current.text].length > 4000 || sending) return;
+    saveAttempt(current);
+    setSendError('');
+    setSending(true);
+    try {
+      const result = await chatApi.send(agent, id, current.text, current.key);
+      setResponse({ text: current.text, reply: result });
+      setMessage('');
+      if ('operation_id' in result) {
+        saveAttempt({ ...current, messageID: result.message_id }, current.key);
+      } else {
+        saveAttempt(undefined, current.key);
+        onResult();
+      }
+      setVersion((value) => value + 1);
+    } catch (error) {
+      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+        setHistory([]);
+        setResponse(undefined);
+        setHistoryError(cabinetError(error));
+      } else {
+        if (
+          error instanceof ApiError &&
+          ([400, 409].includes(error.status) ||
+            error.code === 'ai_unavailable' ||
+            error.code === 'deadline_exceeded')
+        ) {
+          saveAttempt(undefined, current.key);
+          setResponse(undefined);
+          setVersion((value) => value + 1);
+        }
+        setSendError(cabinetError(error));
+      }
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const pending = !!attempt?.messageID;
+  const overlay = reply && (!saved || (!settled && 'answer' in reply));
+  const rows = history.filter((entry) => !overlay || entry.id !== reply?.message_id);
+  const latest = overlay &&
+    reply && {
+      question: response.text,
+      answer: 'answer' in reply ? reply.answer : null,
+      status: reply.status,
+    };
+  return (
+    <>
+      {loading && <p role="status">Загружаем историю…</p>}
+      {historyError ? (
+        <>
+          <p role="alert">{historyError}</p>
+          <Button onClick={() => setVersion((value) => value + 1)}>Повторить загрузку</Button>
+        </>
+      ) : (
+        <>
+          <div className="conversation conversation--test" aria-live="polite">
+            {!loading && !history.length && !reply && <p>В этом диалоге ещё нет сообщений.</p>}
+            {rows.map((entry) => (
+              <ChatEntry
+                key={entry.id}
+                question={entry.question}
+                status={entry.status}
+                answer={entry.answer}
+              />
             ))}
+            {latest && <ChatEntry {...latest} />}
+            {reply &&
+              'sources' in reply &&
+              reply.sources.map((source) => (
+                <details key={source.citation_id}>
+                  <summary>
+                    {source.display_name} · {source.locator}
+                  </summary>
+                  <p>{source.excerpt}</p>
+                </details>
+              ))}
+            <div ref={last} />
           </div>
-          <h3>Ответы устраивают?</h3>
-          <p className="text text--small text--muted">
-            Если нет — дополните материалы и повторите обработку.
-          </p>
-          <Link className="button button--primary button--full" to={`/app/projects/${id}/widget`}>
-            Да, перейти к виджету
-          </Link>
-          <Link
-            className="button button--secondary button--full"
-            to={`/app/projects/${id}/materials`}
-          >
-            Нет, изменить материалы
-          </Link>
-        </Panel>
-      </div>
-      {source && (
-        <Modal title={source} onClose={() => setSource('')}>
-          <p>
-            {db.documents.find((d) => d.projectId === id)?.content || 'Источник пока не добавлен'}
-          </p>
-        </Modal>
+          {sendError && <p role="alert">{sendError}</p>}
+          {attempt ? (
+            <Button
+              disabled={sending || loading}
+              onClick={() => (pending ? setVersion((value) => value + 1) : void send())}
+            >
+              {sending ? 'Отправляем…' : pending ? 'Проверить ответ' : 'Повторить отправку'}
+            </Button>
+          ) : (
+            <form
+              className="composer"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void send();
+              }}
+            >
+              <input
+                aria-label="Тестовый вопрос"
+                value={message}
+                onChange={(event) => setMessage(event.target.value)}
+                placeholder="Задайте вопрос агенту…"
+                required
+                autoComplete="off"
+              />
+              <Button
+                variant="dark"
+                disabled={loading || sending || !message.trim() || [...message].length > 4000}
+              >
+                <Send size={16} /> <span>Отправить</span>
+              </Button>
+            </form>
+          )}
+          {!attempt && [...message].length > 4000 && (
+            <p role="alert">Вопрос должен содержать не более 4000 символов.</p>
+          )}
+          {attempt && (
+            <Button
+              variant="secondary"
+              disabled={sending || loading}
+              onClick={() => {
+                saveAttempt(undefined, attempt.key);
+                setResponse(undefined);
+                setMessage('');
+                setSendError('');
+              }}
+            >
+              Прекратить повтор и задать другой вопрос
+            </Button>
+          )}
+          {!attempt &&
+            history.some((entry) => ['accepted', 'generating'].includes(entry.status)) && (
+              <Button disabled={loading} onClick={() => setVersion((value) => value + 1)}>
+                Обновить историю
+              </Button>
+            )}
+        </>
       )}
     </>
   );
 }
+
+function ChatEntry({
+  question,
+  status,
+  answer,
+}: {
+  question?: string;
+  status: ChatStatus;
+  answer: string | null;
+}) {
+  return (
+    <>
+      {question && (
+        <div className="bubble bubble--user">
+          <p>{question}</p>
+        </div>
+      )}
+      {answer ? (
+        <div className="bubble bubble--bot">
+          {status === 'no_answer' && <strong>{chatStatuses.no_answer}</strong>}
+          <p>{answer}</p>
+        </div>
+      ) : (
+        <p>{chatStatuses[status]}</p>
+      )}
+    </>
+  );
+}
+
 const questions = [
   'Сколько стоит доставка?',
   'Какие сроки доставки?',
