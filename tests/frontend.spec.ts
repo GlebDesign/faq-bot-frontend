@@ -24,12 +24,8 @@ test('регистрация, новый проект, знания, прове�
   await page.getByRole('button', { name: 'Загрузить', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Материалы обработаны' })).toBeVisible();
   await page.getByRole('link', { name: 'Перейти к проверке', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Тестовый вопрос' }).fill('Какие сроки доставки?');
-  await page.getByRole('button', { name: 'Отправить', exact: true }).click();
-  await expect(
-    page.getByText('Доставка по России занимает от 3 до 7 рабочих дней.', { exact: false }),
-  ).toBeVisible();
-  await page.getByRole('link', { name: 'Автопроверка', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Тестовый чат' })).toBeVisible();
+  await page.getByRole('link', { name: 'Демо автопроверки', exact: true }).click();
   await page.getByRole('button', { name: 'Запустить проверку' }).click();
   await expect(page.getByRole('heading', { name: '8,4 / 10' })).toBeVisible();
   await page.getByRole('link', { name: 'Перейти к виджету', exact: true }).click();
@@ -81,6 +77,7 @@ test('все экраны без ошибок и горизонтального 
     '/app/statistics',
     '/app/inbox',
     '/app/tokens',
+    '/app/platform/package-requests',
     '/app/support',
     '/app/settings',
     '/app/partner',

@@ -5,6 +5,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public code?: string,
   ) {
     super(message);
   }
@@ -55,7 +56,11 @@ export async function httpRequest<T>(path: string, options: RequestInit = {}): P
   }
   if (!response.ok) {
     const error = await response.json().catch(() => null);
-    throw new ApiError(response.status, error?.message || 'Не удалось выполнить запрос');
+    throw new ApiError(
+      response.status,
+      error?.message || error?.error?.message || 'Не удалось выполнить запрос',
+      error?.code ?? error?.error?.code,
+    );
   }
   if (response.status === 204) return undefined as T;
   try {

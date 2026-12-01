@@ -53,34 +53,14 @@ test('профиль: фото, отмена, сохранение, уведом
   await expect(page.getByRole('status')).toContainText('Не удалось отправить письмо');
 });
 
-test('пакеты и оплата: клавиатура, отмена и единый баланс после демо-пополнения', async ({
-  page,
-}) => {
+test('кабинет без API показывает ошибку вместо локального баланса и оплаты', async ({ page }) => {
+  await page.route('**/api/v1/packages**', (route) => route.abort('failed'));
+  await page.route('**/api/v1/package-requests**', (route) => route.abort('failed'));
   await page.goto('/#/app/tokens');
-  const packages = page.getByRole('radiogroup', { name: 'Пакет токенов' });
-  await expect(packages.getByRole('radio').nth(1)).toBeChecked();
-  await packages.getByRole('radio').nth(1).focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(packages.getByRole('radio').nth(2)).toBeChecked();
-  await expect(page.locator('.payment__summary')).toContainText('Для команды');
-  await expect(page.locator('.payment__total')).toContainText('2 490');
-  await page.getByRole('radio', { name: 'СБП', exact: true }).click();
-  await page.getByRole('button', { name: 'Перейти к оплате' }).click();
-  await expect(page.getByRole('dialog')).toContainText('Средства не списываются');
-  await page.getByRole('dialog').getByRole('button', { name: 'Отмена' }).click();
-  await expect(page.getByRole('link', { name: 'Баланс токенов' })).toContainText('24 800');
-  await page.getByRole('button', { name: 'Перейти к оплате' }).click();
-  await page.getByRole('button', { name: 'Добавить токены' }).click();
-  await expect(page.getByRole('link', { name: 'Баланс токенов' })).toContainText('124 800');
-  await expect(page.locator('.payment-history__table tbody tr').first()).toContainText(
-    'Для команды',
-  );
-  await expect(page.locator('.payment-history__table tbody tr').first()).toContainText(
-    'Без оплаты',
-  );
-  await page.reload();
-  await expect(page.locator('.tokens__balance-value')).toContainText('124 800');
-  await expect(page.locator('.payment-history__table tbody tr')).toHaveCount(3);
+  await expect(page.getByRole('heading', { name: 'Обращения' })).toBeVisible();
+  await expect(page.getByRole('alert').first()).toContainText('Не удалось связаться с сервером');
+  await expect(page.getByRole('link', { name: 'Баланс обращений' })).toContainText('—');
+  await expect(page.getByRole('button', { name: 'Перейти к оплате' })).toHaveCount(0);
 });
 
 test('поддержка: поиск, фильтры, история, новая заявка и возврат на мобильном', async ({
@@ -167,11 +147,12 @@ test('новые экраны: desktop, tablet, mobile, изображения �
   expect(errors).toEqual([]);
 });
 
-test('сохранённые до обновления профиль, заявки и баланс остаются доступны', async ({ page }) => {
+test('сохранённые до обновления профиль и обращения в поддержку остаются доступны', async ({
+  page,
+}) => {
   await page.evaluate(() => {
     const db = JSON.parse(localStorage.getItem('faq-demo-v1')!);
     delete db.accountScreensVersion;
-    db.balance = 777;
     db.user = { name: 'Старый профиль', email: 'legacy@example.com' };
     db.tickets = [
       {
@@ -184,9 +165,6 @@ test('сохранённые до обновления профиль, заяв�
         created: '01.10.2026',
       },
     ];
-    db.transactions = [
-      { id: 'old-transaction', text: 'Старое пополнение', amount: 100, date: '01.10.2026' },
-    ];
     localStorage.setItem('faq-demo-v1', JSON.stringify(db));
   });
   await page.goto('/#/app/support');
@@ -194,9 +172,6 @@ test('сохранённые до обновления профиль, заяв�
   await expect(page.locator('.support__ticket')).toHaveCount(1);
   await expect(page.locator('.support__details')).toContainText('Старое обращение');
   await expect(page.locator('.ticket-timeline')).toContainText('Заявка создана');
-  await page.goto('/#/app/tokens');
-  await expect(page.locator('.tokens__balance-value')).toContainText('777');
-  await expect(page.locator('.payment-history__table')).toContainText('Старое пополнение');
   await page.goto('/#/app/settings');
   await expect(page.getByLabel('Имя и фамилия')).toHaveValue('Старый профиль');
 });

@@ -1,212 +1,400 @@
-import { useState } from 'react';
-import { Database } from 'lucide-react';
-import { useStore } from '../store';
-import { Button, Heading, Modal, Panel } from '../ui';
+import { useEffect, useState } from 'react';
+import { Link, useOutletContext } from 'react-router-dom';
+import { useSession } from '../auth/AuthProvider';
+import { useRetry } from '../api/retry';
+import { Button, Heading, Panel } from '../ui';
+import { cabinetError, operationKey } from '../api/cabinet';
+import { packagesApi } from '../api/packages';
+import type { Balance, Decision, Package, PackageRequest } from '../api/packages';
 
-const packages = [
-  { name: 'Старт', amount: 10000, price: 490 },
-  { name: 'Оптимальный', amount: 50000, price: 1490 },
-  { name: 'Для команды', amount: 100000, price: 2490 },
-];
+type BalanceContext = {
+  balance: Balance | null;
+  balanceError: string;
+  refresh: () => void;
+  canManage: boolean;
+};
+export const useBalance = () => useOutletContext<BalanceContext>();
+const utcSortKey = (value: string) =>
+  value.replace(/(?:\.(\d+))?Z$/, (_, fraction = '') => fraction.padEnd(9, '0'));
 const number = (value: number) => value.toLocaleString('ru-RU');
-const money = (value: number) => `${number(value)} ₽`;
+const statuses: Record<PackageRequest['status'], string> = {
+  pending: 'На рассмотрении',
+  approved: 'Одобрена',
+  rejected: 'Отклонена',
+  cancelled: 'Отменена',
+};
+const reasons: Record<string, string> = {
+  order_unconfirmed: 'Заказ не подтверждён',
+  invalid_request: 'Недействительная заявка',
+  duplicate_request: 'Дублирующая заявка',
+};
+
+function RequestStatus({ item }: { item: PackageRequest }) {
+  return (
+    <div>
+      <strong>{statuses[item.status]}</strong> · {number(item.requests)} обращений
+      {item.reason && <p>{reasons[item.reason] ?? item.reason}</p>}
+      <p className="text text--small">
+        UUID заявки <code>{item.id}</code>
+      </p>
+    </div>
+  );
+}
 
 export function Tokens() {
-  const { db, update, toast } = useStore();
-  const [selected, setSelected] = useState(1);
-  const [method, setMethod] = useState<'card' | 'sbp'>('card');
-  const [payment, setPayment] = useState(false);
-  const pack = packages[selected];
+  const { balance, balanceError, refresh, canManage } = useBalance();
+  const { user } = useSession();
+  const scope = JSON.stringify([user?.id, user?.accountId]);
+  const [catalog, setCatalog] = useState<Package[]>();
+  const [requests, setRequests] = useState<PackageRequest[]>();
+  const [catalogError, setCatalogError] = useState('');
+  const [requestsError, setRequestsError] = useState('');
+  const [load, setLoad] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [mutationError, setMutationError] = useState('');
+  const [submission, saveSubmission] = useRetry<{ id: string; key: string }>(
+    `faq-package-submit:${scope}`,
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setCatalogError('');
+    setRequestsError('');
+    void packagesApi
+      .catalog(controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setCatalog(items);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setCatalog(undefined);
+        setCatalogError(cabinetError(error));
+      });
+    if (canManage)
+      void packagesApi
+        .requests(controller.signal)
+        .then((items) => {
+          if (!controller.signal.aborted) setRequests(items);
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) return;
+          setRequests(undefined);
+          setRequestsError(cabinetError(error));
+        });
+    return () => controller.abort();
+  }, [load, canManage]);
+
+  function reload() {
+    setCatalog(undefined);
+    setRequests(undefined);
+    setLoad((value) => value + 1);
+  }
+
+  function update(item: PackageRequest) {
+    setRequests((items) =>
+      [item, ...(items ?? []).filter((entry) => entry.id !== item.id)].sort(
+        (a, b) =>
+          utcSortKey(b.created_at).localeCompare(utcSortKey(a.created_at)) ||
+          b.id.localeCompare(a.id),
+      ),
+    );
+  }
+
+  async function refreshRequest(id: string) {
+    refresh();
+    try {
+      update(await packagesApi.request(id));
+    } catch (error) {
+      setRequestsError(`Не удалось обновить статус. ${cabinetError(error)}`);
+    }
+  }
+
+  async function submit(id: string) {
+    const current = submission ?? { id, key: operationKey() };
+    saveSubmission(current);
+    setMutationError('');
+    setRequestsError('');
+    setBusy(true);
+    try {
+      const item = await packagesApi.create(current.id, current.key);
+      update(item);
+      saveSubmission(undefined, current.key);
+      await refreshRequest(item.id);
+    } catch (error) {
+      setMutationError(cabinetError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancel(id: string) {
+    setMutationError('');
+    setRequestsError('');
+    setBusy(true);
+    try {
+      update(await packagesApi.cancel(id));
+    } catch (error) {
+      setMutationError(cabinetError(error));
+    } finally {
+      await refreshRequest(id);
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="account-page tokens">
-      <Heading title="Токены и оплата" sub="Единый баланс для всех проектов аккаунта" />
-      <Panel className="tokens__balance">
-        <span className="tokens__balance-icon">
-          <Database size={32} strokeWidth={1.5} />
-        </span>
-        <div>
-          <p className="text text--small">Доступно на аккаунте</p>
-          <div className="tokens__balance-value">
-            <strong>{number(db.balance)}</strong>
-            <span className="text text--muted">токенов</span>
-          </div>
-        </div>
-      </Panel>
-      <div className="tokens__purchase">
-        <Panel className="tokens__packages">
-          <h2>Выберите пакет</h2>
-          <p className="text text--small text--muted">Разовое пополнение без подписки</p>
-          <div className="tokens__options" role="radiogroup" aria-label="Пакет токенов">
-            {packages.map((p, i) => (
-              <button
-                type="button"
-                role="radio"
-                aria-checked={selected === i}
-                className={`token-package ${selected === i ? 'token-package--selected' : ''}`}
-                key={p.name}
-                onClick={() => setSelected(i)}
-                onKeyDown={(e) => {
-                  if (
-                    ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(
-                      e.key,
-                    )
-                  ) {
-                    e.preventDefault();
-                    const next =
-                      e.key === 'Home'
-                        ? 0
-                        : e.key === 'End'
-                          ? packages.length - 1
-                          : (i +
-                              (['ArrowLeft', 'ArrowUp'].includes(e.key) ? -1 : 1) +
-                              packages.length) %
-                            packages.length;
-                    setSelected(next);
-                    (e.currentTarget.parentElement?.children[next] as HTMLButtonElement)?.focus();
-                  }
-                }}
-                tabIndex={selected === i ? 0 : -1}
-              >
-                <span className="token-package__name">{p.name}</span>
-                <strong className="token-package__amount">{number(p.amount)}</strong>
-                <span className="text text--muted">токенов</span>
-                <strong className="token-package__price">{money(p.price)}</strong>
-                <span className={selected === i ? 'text text--accent' : 'text text--muted'}>
-                  {selected === i ? 'Выбрано' : 'Выбрать'}
-                </span>
-              </button>
-            ))}
-          </div>
-        </Panel>
-        <Panel className="payment">
-          <h2>Оплата</h2>
-          <div className="payment__summary">
-            <strong>Пакет «{pack.name}»</strong>
-            <span className="text text--small text--muted">{number(pack.amount)} токенов</span>
-          </div>
-          <div className="payment__total">
-            <span>К оплате</span>
-            <strong>{money(pack.price)}</strong>
-          </div>
-          <div className="payment__methods" role="radiogroup" aria-label="Способ оплаты">
-            {(
-              [
-                ['card', 'Карта'],
-                ['sbp', 'СБП'],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                type="button"
-                role="radio"
-                aria-checked={method === value}
-                key={value}
-                className={`button ${method === value ? 'button--dark' : 'button--secondary'}`}
-                onClick={() => setMethod(value)}
-                tabIndex={method === value ? 0 : -1}
-                onKeyDown={(e) => {
-                  if (
-                    ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(
-                      e.key,
-                    )
-                  ) {
-                    e.preventDefault();
-                    const next =
-                      e.key === 'Home'
-                        ? 'card'
-                        : e.key === 'End'
-                          ? 'sbp'
-                          : method === 'card'
-                            ? 'sbp'
-                            : 'card';
-                    setMethod(next);
-                    (
-                      e.currentTarget.parentElement?.children[
-                        next === 'card' ? 0 : 1
-                      ] as HTMLButtonElement
-                    )?.focus();
-                  }
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <Button className="payment__submit" onClick={() => setPayment(true)}>
-            Перейти к оплате
+      <Heading title="Обращения" sub="Общий баланс компании и заявки на пакеты" />
+      {canManage && (
+        <Panel>
+          <h2>Баланс компании</h2>
+          {balance ? (
+            <>
+              <p>
+                Доступно обращений <strong>{number(balance.remaining_requests)}</strong>
+              </p>
+              <p>
+                В резерве {number(balance.reserved_requests)} · Использовано{' '}
+                {number(balance.usage.consumed_requests)}
+              </p>
+              <p>
+                Действующие начисления {number(balance.allocations.active_count)} ·{' '}
+                {number(balance.allocations.active_requests)} обращений
+              </p>
+              {balance.expires_at && (
+                <p>Ближайшее истечение {new Date(balance.expires_at).toLocaleString('ru-RU')}</p>
+              )}
+            </>
+          ) : balanceError ? (
+            <p role="alert">{balanceError}</p>
+          ) : (
+            <p role="status">Загружаем баланс…</p>
+          )}
+          <Button variant="secondary" onClick={refresh}>
+            Обновить баланс
           </Button>
         </Panel>
-      </div>
-      <Panel className="payment-history">
-        <h2>История пополнений</h2>
-        <div className="data-table__scroll">
-          <table className="payment-history__table">
-            <thead>
-              <tr>
-                <th>Дата</th>
-                <th>Операция</th>
-                <th>Токены</th>
-                <th>Сумма</th>
-                <th>Статус</th>
-              </tr>
-            </thead>
-            <tbody>
-              {db.transactions.map((t) => (
-                <tr key={t.id}>
-                  <td>{t.date}</td>
-                  <td>{t.text}</td>
-                  <td>+{number(t.amount)}</td>
-                  <td>{t.price === undefined ? '—' : money(t.price)}</td>
-                  <td className="text text--positive">{t.demo ? 'Без оплаты' : 'Записано'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      )}
+      <Panel>
+        <h2>Доступные пакеты</h2>
+        {catalogError ? (
+          <p role="alert">{catalogError}</p>
+        ) : !catalog ? (
+          <p role="status">Загружаем каталог…</p>
+        ) : (
+          !catalog.length && <p>Каталог пока пуст.</p>
+        )}
+        <div className="tokens__options">
+          {catalog?.map((item) => (
+            <div className="token-package" key={item.id}>
+              <strong>{item.name}</strong>
+              <p>{number(item.requests)} обращений</p>
+              {canManage && (
+                <Button
+                  disabled={busy || !requests || !!submission}
+                  onClick={() => void submit(item.id)}
+                >
+                  Подать заявку
+                </Button>
+              )}
+            </div>
+          ))}
         </div>
-        {!db.transactions.length && <p className="text text--muted">Пополнений пока нет</p>}
-      </Panel>
-      {payment && (
-        <Modal title="Пополнение баланса" onClose={() => setPayment(false)}>
-          <p>
-            Пакет «{pack.name}» — {number(pack.amount)} токенов за {money(pack.price)}.
-          </p>
-          <p className="text text--muted">
-            Способ: {method === 'card' ? 'банковская карта' : 'СБП'}. Средства не списываются.
-          </p>
-          <div className="modal__actions">
-            <Button variant="secondary" onClick={() => setPayment(false)}>
-              Отмена
+        {canManage && submission && (
+          <>
+            <Button disabled={busy || !requests} onClick={() => void submit(submission.id)}>
+              Повторить подачу
             </Button>
             <Button
+              variant="secondary"
+              disabled={busy}
               onClick={() => {
-                if (
-                  update((d) => {
-                    d.balance += pack.amount;
-                    d.transactions.unshift({
-                      id: crypto.randomUUID(),
-                      text: `Пакет «${pack.name}»`,
-                      amount: pack.amount,
-                      price: pack.price,
-                      method,
-                      demo: true,
-                      date: new Date().toLocaleString('ru-RU', {
-                        day: 'numeric',
-                        month: 'long',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      }),
-                    });
-                  })
-                ) {
-                  setPayment(false);
-                  toast('Токены добавлены на аккаунт');
-                }
+                saveSubmission(undefined, submission.key);
+                reload();
               }}
             >
-              Добавить токены
+              Отказаться от повтора подачи
             </Button>
-          </div>
-        </Modal>
+          </>
+        )}
+        {mutationError && <p role="alert">{mutationError}</p>}
+      </Panel>
+      {canManage && (
+        <Panel>
+          <h2>Заявки компании</h2>
+          {requestsError ? (
+            <p role="alert">{requestsError}</p>
+          ) : !requests ? (
+            <p role="status">Загружаем заявки…</p>
+          ) : (
+            !requests.length && <p>Заявок пока нет.</p>
+          )}
+          <ul>
+            {requests?.map((item) => (
+              <li key={item.id}>
+                <RequestStatus item={item} />
+                {item.status === 'pending' && (
+                  <Button disabled={busy} variant="secondary" onClick={() => void cancel(item.id)}>
+                    Отменить заявку
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <Button disabled={busy} variant="secondary" onClick={reload}>
+            Обновить данные
+          </Button>
+        </Panel>
       )}
+      <Link to="/app/platform/package-requests">Решение по заявке для оператора платформы</Link>
+    </div>
+  );
+}
+
+const uuidPattern = '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}';
+const decisionOptions = [
+  ['external_order', 'Подтвердить внешний заказ'],
+  ['manual_grant', 'Выдать пакет вручную'],
+  ['rejected', 'Отклонить заявку'],
+] as const;
+
+export function PackageOperator() {
+  const { refresh } = useBalance();
+  const [action, setAction] = useState('external_order');
+  const { user } = useSession();
+  const scope = JSON.stringify([user?.id, user?.accountId]);
+  const [attempt, saveAttempt] = useRetry<{ id: string; decision: Decision; key: string }>(
+    `faq-package-decision:${scope}`,
+  );
+  const [result, setResult] = useState<PackageRequest & { replayed: boolean }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function decide(current: NonNullable<typeof attempt>) {
+    saveAttempt(current);
+    setError('');
+    setResult(undefined);
+    setBusy(true);
+    try {
+      setResult(await packagesApi.decide(current.id, current.decision, current.key));
+      refresh();
+    } catch (failure) {
+      setError(cabinetError(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="account-page">
+      <Heading title="Решение по заявке" sub="Укажите UUID заявки и основание решения" />
+      <Panel>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (attempt || busy) return;
+            const data = new FormData(event.currentTarget);
+            const field = (name: string) => String(data.get(name) ?? '');
+            let decision: Decision;
+            if (action === 'rejected') {
+              decision = { status: 'rejected', reason: field('reason') };
+            } else if (action === 'manual_grant') {
+              decision = {
+                status: 'approved',
+                basis: {
+                  kind: 'manual_grant',
+                  service_code: field('service'),
+                  reference_id: field('reference'),
+                },
+              };
+            } else {
+              decision = {
+                status: 'approved',
+                basis: { kind: 'external_order', order_id: field('order') },
+              };
+            }
+            void decide({ id: field('id'), key: operationKey(), decision });
+          }}
+        >
+          <fieldset disabled={!!attempt || busy}>
+            <label className="field">
+              UUID заявки <input required name="id" pattern={uuidPattern} />
+            </label>
+            <label className="field">
+              Действие
+              <select value={action} onChange={(event) => setAction(event.target.value)}>
+                {decisionOptions.map(([value, label]) => (
+                  <option value={value} key={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {action === 'external_order' && (
+              <label className="field">
+                Идентификатор внешнего заказа{' '}
+                <input required name="order" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,79}" />
+              </label>
+            )}
+            {action === 'manual_grant' && (
+              <>
+                <label className="field">
+                  Код выдачи
+                  <select name="service">
+                    <option value="demo">Демо</option>
+                    <option value="support">Поддержка</option>
+                    <option value="correction">Коррекция</option>
+                  </select>
+                </label>
+                <label className="field">
+                  UUID внутренней записи <input required name="reference" pattern={uuidPattern} />
+                </label>
+              </>
+            )}
+            {action === 'rejected' && (
+              <label className="field">
+                Причина
+                <select name="reason">
+                  {Object.entries(reasons).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {!attempt && <Button>Сохранить решение</Button>}
+          </fieldset>
+        </form>
+        {busy && <p role="status">Отправляем решение…</p>}
+        {error && <p role="alert">{error}</p>}
+        {result && (
+          <div role="status">
+            <RequestStatus item={result} />
+            <p>{result.replayed ? 'Получено ранее сохранённое решение' : 'Решение сохранено'}</p>
+          </div>
+        )}
+        {attempt && (
+          <>
+            <p>
+              UUID заявки <code>{attempt.id}</code>
+            </p>
+            <Button disabled={busy} onClick={() => void decide(attempt)}>
+              Повторить запрос решения
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                saveAttempt(undefined, attempt.key);
+                setError('');
+                setResult(undefined);
+              }}
+            >
+              Заполнить новое решение
+            </Button>
+          </>
+        )}
+      </Panel>
     </div>
   );
 }
