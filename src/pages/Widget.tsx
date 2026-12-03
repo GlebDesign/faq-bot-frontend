@@ -152,7 +152,7 @@ export function WidgetPage() {
 }
 function WidgetEditor() {
   const { id } = useParams();
-  const { toast } = useStore();
+  const { toast, db: projectsDb } = useStore();
   const { remote, config, setConfig, status, error, conflict, busy, pending, run, reload } =
     useWidgetSettings(id!);
   const [confirmation, setConfirmation] = useState<'reset' | 'reload' | null>(null);
@@ -170,9 +170,17 @@ function WidgetEditor() {
   }, [config, id, previewActive, previewToken]);
   const change = <K extends keyof WidgetConfig>(k: K, v: WidgetConfig[K]) =>
     setConfig((c) => ({ ...c, [k]: v }));
-  const code = `<script src="${location.origin}/loader.js" data-agent="${id}" defer></script>`;
+  const publicId = remote ? projectsDb.projects.find((project) => project.id === id)?.publicId : id;
+  const code = publicId
+    ? `<script src="${location.origin}/loader.js" data-agent="${publicId}" defer></script>`
+    : '';
+
   const copy = async () => {
     try {
+      if (!code) {
+        toast('Код подключения пока недоступен.');
+        return;
+      }
       await navigator.clipboard.writeText(code);
       toast('Код скопирован');
     } catch {

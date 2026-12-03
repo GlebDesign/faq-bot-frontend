@@ -27,6 +27,13 @@ function validateSession(value: AuthSession): AuthSession {
 }
 
 export async function getCSRF(): Promise<string> {
+  // Authenticated session responses already contain the CSRF token. The bootstrap endpoint
+  // has a lower rate limit in Go and is only needed to prepare an anonymous session.
+  try {
+    return validateSession(await httpRequest<AuthSession>('/v1/auth/session')).csrf_token;
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 401) throw error;
+  }
   const result = await httpRequest<{ csrf_token: string }>('/v1/auth/csrf');
   if (typeof result?.csrf_token !== 'string' || !result.csrf_token)
     throw new ApiError(502, 'Не удалось подготовить защищённый запрос.');

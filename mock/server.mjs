@@ -10,6 +10,7 @@ import {
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createContactHandler, upgradeContactState } from './contacts.mjs';
 import { createWidgetHandler } from './widget.mjs';
 import { createServiceHandler, recordAudit, upgradeServiceState } from './service.mjs';
 import { createCabinetHandler, ensureCabinetAccount, upgradeCabinetState } from './cabinet.mjs';
@@ -58,6 +59,8 @@ if (
 upgradeCabinetState(state);
 upgradeServiceState(state);
 state.widgetConfigs ??= {};
+upgradeContactState(state);
+for (const user of state.users) ensureCabinetAccount(state, user.accountId);
 function persist(next) {
   if (ephemeral) return;
   mkdirSync(dirname(dataFile), { recursive: true, mode: 0o700 });
@@ -476,6 +479,19 @@ const widget = createWidgetHandler({
   hash,
   findAgent,
 });
+const contacts = createContactHandler({
+  getState: () => state,
+  transaction,
+  sessionFor,
+  checkOrigin,
+  checkCSRF,
+  readBody,
+  send,
+  method,
+  HttpError,
+  hash,
+  origin,
+});
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, `http://${host}:${port}`);
@@ -483,6 +499,7 @@ const server = createServer(async (request, response) => {
       return send(response, 200, { status: 'ok', mode: 'mock' });
     if (url.pathname.startsWith('/api/v1/auth/'))
       return await auth(request, response, url.pathname.slice('/api/v1/auth/'.length));
+    if (await contacts(request, response, url)) return;
     if (await widget(request, response, url)) return;
     if (await service(request, response, url)) return;
     if (await cabinet(request, response, url)) return;

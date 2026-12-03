@@ -51,6 +51,16 @@ function validate(ticket: SupportTicket) {
 }
 const collection = '/v1/support/tickets';
 export const supportApi = {
+  async changeStatus(id: string, status: 'in_progress' | 'resolved' | 'closed', key: string) {
+    return validate(
+      await cabinetMutation<SupportTicket>(
+        `/v1/platform/support/tickets/${encodeURIComponent(id)}`,
+        'PATCH',
+        key,
+        { status },
+      ),
+    );
+  },
   async list(signal?: AbortSignal) {
     return (await listPages<SupportTicket>(collection, signal)).map(validate);
   },

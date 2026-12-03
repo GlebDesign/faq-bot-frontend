@@ -19,7 +19,7 @@
   iframe.title = 'FAQ-бот';
   iframe.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
   iframe.referrerPolicy = 'strict-origin';
-  iframe.src = `${widgetOrigin}/?embed=1&parentOrigin=${encodeURIComponent(location.origin)}#/widget-demo/${encodeURIComponent(agent)}`;
+  iframe.src = `${widgetOrigin}/?embed=1&parentOrigin=${encodeURIComponent(location.origin)}#/widget/${encodeURIComponent(agent)}`;
   button.addEventListener('click', () => {
     iframe.style.display = 'block';
     button.style.display = 'none';

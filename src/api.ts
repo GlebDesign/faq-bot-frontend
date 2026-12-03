@@ -45,7 +45,7 @@ export async function httpResponse<T>(
     response = await fetch(`${import.meta.env.VITE_API_URL || '/api'}${path}`, {
       ...options,
       headers,
-      credentials: 'include',
+      credentials: options.credentials ?? 'include',
       cache: 'no-store',
       signal: options.signal
         ? AbortSignal.any([options.signal, AbortSignal.timeout(10000)])
