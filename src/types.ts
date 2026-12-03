@@ -64,6 +64,10 @@ export type Transaction = {
   demo?: boolean;
 };
 export type WidgetConfig = {
+  avatarAssetId?: string | null;
+  fontSize?: number;
+  offsetY?: number;
+  buttonLabel?: string;
   name: string;
   greeting: string;
   placeholder: string;

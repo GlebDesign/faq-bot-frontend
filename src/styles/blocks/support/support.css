@@ -153,10 +153,10 @@
   display: none;
 }
 @media (hover: hover) and (pointer: fine) {
-  .support__ticket:not(.token-package--selected):hover {
+  .support__ticket:not(.support__ticket--selected):hover {
     background: var(--shell);
   }
-  .support__ticket.token-package--selected:hover {
+  .support__ticket.support__ticket--selected:hover {
     background: #ffe7dd;
   }
 }
@@ -234,4 +234,16 @@
   .support__heading {
     gap: 16px;
   }
+}
+
+.support__form-fields {
+  border: 0;
+  padding: 0;
+  margin: 20px 0;
+  min-width: 0;
+  display: grid;
+  gap: 20px;
+}
+.support__form-fields .field {
+  margin: 0;
 }

@@ -377,22 +377,3 @@ export function Partner() {
     </>
   );
 }
-export function Platform() {
-  const { db } = useStore();
-  const [search, setSearch] = useState('');
-  return (
-    <>
-      <Heading title="Аудит" sub="История операций аккаунта" />
-      <SearchField value={search} onChange={setSearch} placeholder="Поиск по событиям" />
-      <Panel>
-        {db.transactions
-          .filter((t) => t.text.toLowerCase().includes(search.toLowerCase()))
-          .map((t) => (
-            <div className="processing__document" key={t.id}>
-              {t.text} · {t.date}
-            </div>
-          ))}
-      </Panel>
-    </>
-  );
-}

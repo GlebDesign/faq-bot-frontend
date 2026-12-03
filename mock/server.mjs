@@ -10,8 +10,11 @@ import {
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createWidgetHandler } from './widget.mjs';
+import { createServiceHandler, recordAudit, upgradeServiceState } from './service.mjs';
+import { createCabinetHandler, ensureCabinetAccount, upgradeCabinetState } from './cabinet.mjs';
 
-// Development-only HTTP substitute for the implemented Go auth and agents routes.
+// Development-only HTTP substitute for the implemented Go cabinet routes.
 const host = '127.0.0.1';
 const port = Number(process.env.MOCK_API_PORT || 8081);
 const origin = process.env.MOCK_AUTH_ORIGIN || 'http://127.0.0.1:5173';
@@ -52,6 +55,9 @@ if (
 ) {
   throw new Error('Unsupported mock data file. Set MOCK_DATA_FILE to a new path.');
 }
+upgradeCabinetState(state);
+upgradeServiceState(state);
+state.widgetConfigs ??= {};
 function persist(next) {
   if (ephemeral) return;
   mkdirSync(dirname(dataFile), { recursive: true, mode: 0o700 });
@@ -142,7 +148,12 @@ function newSession(next, user) {
     expiresAt,
     idleExpiresAt: Math.min(expiresAt, Date.now() + 30 * 60000),
     identity: user
-      ? { user_id: user.id, account_id: user.accountId, role: 'owner', audit_read: false }
+      ? {
+          user_id: user.id,
+          account_id: user.accountId,
+          role: user.role || 'owner',
+          audit_read: !!user.auditRead,
+        }
       : null,
   };
   next.sessions[hash(token)] = session;
@@ -254,6 +265,7 @@ async function auth(request, response, operation) {
         passwordHash: passwordHash(password, salt),
       };
       next.users.push(user);
+      ensureCabinetAccount(next, user.accountId);
     } else if (!user || passwordHash(password, user.salt) !== user.passwordHash)
       throw unauthorized();
     delete next.sessions[hash(cookieToken(request))];
@@ -406,6 +418,17 @@ async function agents(request, response, url, id) {
         status = 202;
       }
     }
+    recordAudit(
+      next,
+      identity,
+      request.method === 'POST'
+        ? 'agent.created'
+        : request.method === 'PATCH'
+          ? 'agent.updated'
+          : 'agent.deleted',
+      'agent',
+      id || value.id,
+    );
     const entry = { fingerprint, status, value: structuredClone(value) };
     next.replays[replayKey] = entry;
     return entry;
@@ -414,6 +437,45 @@ async function agents(request, response, url, id) {
   return send(response, result.status, result.value);
 }
 
+const cabinet = createCabinetHandler({
+  getState: () => state,
+  transaction,
+  sessionFor,
+  checkOrigin,
+  checkCSRF,
+  readBody,
+  send,
+  method,
+  HttpError,
+  hash,
+  findAgent,
+});
+const service = createServiceHandler({
+  getState: () => state,
+  transaction,
+  sessionFor,
+  checkOrigin,
+  checkCSRF,
+  readBody,
+  send,
+  method,
+  HttpError,
+  hash,
+  findAgent,
+});
+const widget = createWidgetHandler({
+  getState: () => state,
+  transaction,
+  sessionFor,
+  checkOrigin,
+  checkCSRF,
+  readBody,
+  send,
+  method,
+  HttpError,
+  hash,
+  findAgent,
+});
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, `http://${host}:${port}`);
@@ -421,6 +483,9 @@ const server = createServer(async (request, response) => {
       return send(response, 200, { status: 'ok', mode: 'mock' });
     if (url.pathname.startsWith('/api/v1/auth/'))
       return await auth(request, response, url.pathname.slice('/api/v1/auth/'.length));
+    if (await widget(request, response, url)) return;
+    if (await service(request, response, url)) return;
+    if (await cabinet(request, response, url)) return;
     const agentPath = /^\/api\/v1\/agents(?:\/([^/]+))?$/.exec(url.pathname);
     if (agentPath) return await agents(request, response, url, agentPath[1]);
     throw missing();

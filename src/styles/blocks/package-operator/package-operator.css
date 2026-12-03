@@ -1,0 +1,17 @@
+.package-operator > .panel {
+  max-width: 720px;
+}
+.package-operator__fields {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.package-operator__fields > .button {
+  justify-self: start;
+}
+.package-operator code {
+  overflow-wrap: anywhere;
+}

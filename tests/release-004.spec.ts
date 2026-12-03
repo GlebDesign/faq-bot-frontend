@@ -176,7 +176,8 @@ test('при 404 в новом диалоге история предыдуще�
   );
   await page.goto(`/#/app/projects/${agent}/test`);
   await expect(page.getByText('Личный ответ')).toBeVisible();
-  await page.getByLabel('Диалог', { exact: true }).selectOption(older);
+  await page.getByRole('combobox', { name: 'Диалог', exact: true }).click();
+  await page.getByRole('option').nth(1).click();
   await expect(page.getByRole('alert')).toContainText('Данные не найдены');
   await expect(page.getByText('Личный ответ')).toHaveCount(0);
 });
@@ -349,14 +350,18 @@ test('оператор передаёт основание ручной выда
   });
   await page.goto('/#/app/platform/package-requests');
   await page.getByLabel('UUID заявки').fill(requestID);
-  await page.getByRole('combobox', { name: /Действие/ }).selectOption('manual_grant');
-  await page.getByRole('combobox', { name: /Код выдачи/ }).selectOption('support');
+  await page.getByRole('combobox', { name: 'Действие', exact: true }).click();
+  await page.getByRole('option', { name: 'Выдать пакет вручную', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Код выдачи', exact: true }).click();
+  await page.getByRole('option', { name: 'Поддержка', exact: true }).click();
   await page.getByLabel('UUID внутренней записи').fill(older);
   await page.getByRole('button', { name: 'Сохранить решение' }).click();
   await expect(page.getByText('Одобрена', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Заполнить новое решение' }).click();
-  await page.getByRole('combobox', { name: /Действие/ }).selectOption('rejected');
-  await page.getByRole('combobox', { name: /Причина/ }).selectOption('duplicate_request');
+  await page.getByRole('combobox', { name: 'Действие', exact: true }).click();
+  await page.getByRole('option', { name: 'Отклонить заявку', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Причина', exact: true }).click();
+  await page.getByRole('option', { name: 'Дублирующая заявка', exact: true }).click();
   await page.getByRole('button', { name: 'Сохранить решение' }).click();
   await expect(page.getByText('Отклонена', { exact: true })).toBeVisible();
   expect(bodies).toEqual([

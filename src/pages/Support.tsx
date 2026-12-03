@@ -1,8 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Paperclip, Plus } from 'lucide-react';
 import { useStore } from '../store';
 import { Button, Empty, Field, Heading, Modal, Panel, SearchField, Select } from '../ui';
 import type { Ticket } from '../types';
+import { useSession } from '../auth/AuthProvider';
+import { cabinetError, operationKey } from '../api/cabinet';
+import { useRetry } from '../api/retry';
+import { supportApi, supportCategories } from '../api/support';
+import type { SupportInput } from '../api/support';
+import { ticketView, useSupportTickets } from '../hooks/useSupportTickets';
 
 const categories = [
   'Техническая проблема',
@@ -26,7 +32,22 @@ function TicketStatus({ ticket }: { ticket: Ticket }) {
 
 export function Support() {
   const { db, update, toast } = useStore();
-  const [create, setCreate] = useState(false);
+  const { user } = useSession();
+  const collection = useSupportTickets();
+  const { remote, upsert } = collection;
+  const [pending, savePending] = useRetry<{ key: string; input: SupportInput }>(
+    `faq-support-create:${user?.accountId}:${user?.id}`,
+  );
+  const [create, setCreate] = useState(!!pending);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [detailAttempt, setDetailAttempt] = useState(0);
+  const [detail, setDetail] = useState<{
+    id: string;
+    loading: boolean;
+    error: string;
+    item?: Ticket;
+  }>({ id: '', loading: false, error: '' });
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState('');
@@ -36,14 +57,42 @@ export function Support() {
     db.projects.find((p) => p.id === t.projectId)?.name ||
     (t.projectId ? 'Проект удалён' : 'Без проекта');
   const query = search.trim().toLocaleLowerCase('ru');
-  const tickets = db.tickets.filter(
+  const tickets = collection.items.filter(
     (t) =>
       (filter === 'all' || (filter === 'closed' ? isClosed(t) : t.status === 'В работе')) &&
       `${ticketNumber(t)} ${t.title} ${projectName(t)} ${t.category}`
         .toLocaleLowerCase('ru')
         .includes(query),
   );
-  const chosen = tickets.find((t) => t.id === selected) || tickets[0];
+  const candidate = tickets.find((t) => t.id === selected) || tickets[0];
+  const candidateId = candidate?.id;
+  useEffect(() => {
+    if (!remote || !candidateId) return;
+    const controller = new AbortController();
+    setDetail({ id: candidateId, loading: true, error: '' });
+    supportApi
+      .get(candidateId, controller.signal)
+      .then((item) => {
+        if (!controller.signal.aborted) {
+          upsert(item);
+          setDetail({ id: candidateId, loading: false, error: '', item: ticketView(item) });
+        }
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted)
+          setDetail({ id: candidateId, loading: false, error: cabinetError(failure) });
+      });
+    return () => controller.abort();
+  }, [remote, candidateId, detailAttempt, upsert]);
+  const chosen = remote
+    ? detail.id === candidateId && !detail.loading && !detail.error
+      ? detail.item
+      : undefined
+    : candidate;
+  const draftParts = pending?.input.description.split('\n\n') ?? [];
+  const closeForm = () => {
+    if (!busyRef.current) setCreate(false);
+  };
   const events = chosen?.history?.length
     ? chosen.history
     : chosen
@@ -60,7 +109,7 @@ export function Support() {
     <div className="account-page support">
       <Heading
         title="Поддержка"
-        sub="Заявки, ответы команды и история обращений"
+        sub="Заявки, статусы и история обращений"
         action={
           <Button
             onClick={() => {
@@ -74,12 +123,12 @@ export function Support() {
         }
       />
       <div
-        className={`support__workspace ${mobileDetails && chosen ? 'support__workspace--show-details' : ''}`}
+        className={`support__workspace ${mobileDetails && candidate ? 'support__workspace--show-details' : ''}`}
       >
         <Panel className="support__list">
           <div className="support__heading">
             <h2>Мои заявки</h2>
-            <span className="text text--muted">{db.tickets.length}</span>
+            <span className="text text--muted">{collection.items.length}</span>
           </div>
           <SearchField
             value={search}
@@ -123,9 +172,9 @@ export function Support() {
               <button
                 type="button"
                 key={t.id}
-                className={`support__ticket ${chosen?.id === t.id ? 'support__ticket--selected' : ''}`}
+                className={`support__ticket ${candidate?.id === t.id ? 'support__ticket--selected' : ''}`}
                 aria-label={`${t.title} · ${projectName(t)} · ${t.status}`}
-                aria-pressed={chosen?.id === t.id}
+                aria-pressed={candidate?.id === t.id}
                 onClick={() => {
                   setSelected(t.id);
                   setMobileDetails(true);
@@ -141,7 +190,16 @@ export function Support() {
                 <span className="support__updated">{t.updated || t.created}</span>
               </button>
             ))}
-            {!tickets.length && (
+            {collection.status === 'loading' && <p role="status">Загружаем заявки…</p>}
+            {collection.status === 'error' && (
+              <>
+                <p role="alert">{collection.error}</p>
+                <Button variant="secondary" onClick={collection.refresh}>
+                  Повторить загрузку
+                </Button>
+              </>
+            )}
+            {collection.status === 'ready' && !tickets.length && (
               <Empty title={search || filter !== 'all' ? 'Ничего не найдено' : 'Заявок пока нет'}>
                 <p className="text text--small text--muted">
                   {search || filter !== 'all'
@@ -163,15 +221,32 @@ export function Support() {
             )}
           </div>
           <p className="support__footer text text--small text--muted">
-            Показано {tickets.length} из {db.tickets.length} заявок
+            Показано {tickets.length} из {collection.items.length} заявок
           </p>
         </Panel>
         <Panel className="support__details">
-          {chosen ? (
+          {remote && candidate && (detail.id !== candidateId || detail.loading) ? (
+            <p role="status">Загружаем заявку…</p>
+          ) : remote && candidate && detail.error ? (
+            <>
+              <p role="alert">{detail.error}</p>
+              <Button onClick={() => setDetailAttempt((value) => value + 1)}>
+                Повторить загрузку заявки
+              </Button>
+              <button className="support__back text-link" onClick={() => setMobileDetails(false)}>
+                К заявкам
+              </button>
+            </>
+          ) : chosen ? (
             <div key={chosen.id} className="support__content">
               <button className="support__back text-link" onClick={() => setMobileDetails(false)}>
                 <ArrowLeft size={18} />К заявкам
               </button>
+              {remote && (
+                <Button variant="secondary" onClick={() => setDetailAttempt((value) => value + 1)}>
+                  Обновить статус
+                </Button>
+              )}
               <div className="support__topline">
                 <strong className="text text--muted">{ticketNumber(chosen)}</strong>
                 <TicketStatus ticket={chosen} />
@@ -241,20 +316,59 @@ export function Support() {
         </Panel>
       </div>
       {create && (
-        <Modal title="Создать заявку" onClose={() => setCreate(false)}>
+        <Modal title="Создать заявку" onClose={closeForm}>
           <form
-            onSubmit={(e) => {
+            key={pending?.key ?? 'new'}
+            onSubmit={async (e) => {
               e.preventDefault();
+              if (busyRef.current) return;
               const f = new FormData(e.currentTarget);
               const attachment = f.get('attachment') as File;
               if (attachment?.size > 25 * 1024 * 1024) {
                 setFormError('Вложение должно быть до 25 МБ');
                 return;
               }
-              const title = String(f.get('title')).trim();
-              const description = String(f.get('description')).trim();
+              const title = pending ? draftParts[0] : String(f.get('title')).trim();
+              const description = pending
+                ? draftParts.slice(1).join('\n\n')
+                : String(f.get('description')).trim();
               if (!title || !description) {
                 setFormError('Укажите тему и описание проблемы.');
+                return;
+              }
+              if (remote) {
+                const input = pending?.input ?? {
+                  category: (Object.entries(supportCategories).find(
+                    ([, label]) => label === f.get('category'),
+                  )?.[0] ?? 'other') as SupportInput['category'],
+                  agent_id: String(f.get('project') || '') || null,
+                  description: `${title}\n\n${description}`,
+                };
+                if ([...input.description].length > 5000) {
+                  setFormError('Тема и описание вместе должны быть не длиннее 5000 символов.');
+                  return;
+                }
+                const key = pending?.key ?? operationKey();
+                savePending({ key, input });
+                busyRef.current = true;
+                setBusy(true);
+                setFormError('');
+                try {
+                  const item = await supportApi.create(input, key);
+                  collection.upsert(item);
+                  savePending(undefined, key);
+                  setSelected(item.id);
+                  setFilter('all');
+                  setSearch('');
+                  setCreate(false);
+                  setMobileDetails(true);
+                  toast('Заявка отправлена');
+                } catch (failure) {
+                  setFormError(cabinetError(failure));
+                } finally {
+                  busyRef.current = false;
+                  setBusy(false);
+                }
                 return;
               }
               const id = crypto.randomUUID();
@@ -297,37 +411,75 @@ export function Support() {
               }
             }}
           >
-            <Field label="Тема заявки" name="title" required maxLength={120} />
-            <label className="field">
-              <span>Категория</span>
-              <Select name="category" aria-label="Категория">
-                {categories.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </Select>
-            </label>
-            <label className="field">
-              <span>Описание проблемы</span>
-              <textarea name="description" required rows={4} maxLength={10000} />
-            </label>
-            <label className="field">
-              <span>Проект (необязательно)</span>
-              <Select name="project" aria-label="Проект (необязательно)">
-                <option value="">Без проекта</option>
-                {db.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <Field label="Вложение (до 25 МБ)" name="attachment" type="file" />
+            <fieldset className="support__form-fields" disabled={busy || (remote && !!pending)}>
+              <Field
+                label="Тема заявки"
+                name="title"
+                required
+                maxLength={120}
+                defaultValue={draftParts[0] ?? ''}
+              />
+              <label className="field">
+                <span>Категория</span>
+                <Select
+                  name="category"
+                  aria-label="Категория"
+                  defaultValue={pending ? supportCategories[pending.input.category] : categories[0]}
+                  disabled={busy || (remote && !!pending)}
+                >
+                  {categories.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </Select>
+              </label>
+              <label className="field">
+                <span>Описание проблемы</span>
+                <textarea
+                  name="description"
+                  required
+                  rows={4}
+                  maxLength={remote ? 5000 : 10000}
+                  defaultValue={draftParts.slice(1).join('\n\n')}
+                />
+              </label>
+              <label className="field">
+                <span>Проект (необязательно)</span>
+                <Select
+                  name="project"
+                  aria-label="Проект (необязательно)"
+                  defaultValue={pending?.input.agent_id ?? ''}
+                  disabled={busy || (remote && !!pending)}
+                >
+                  <option value="">Без проекта</option>
+                  {db.projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              {!remote && <Field label="Вложение (до 25 МБ)" name="attachment" type="file" />}
+            </fieldset>
             {formError && (
               <p className="text text--error" role="alert">
                 {formError}
               </p>
             )}
-            <Button>Отправить заявку</Button>
+            <Button disabled={busy}>
+              {busy ? 'Отправляем…' : pending ? 'Повторить отправку' : 'Отправить заявку'}
+            </Button>
+            {remote && pending && !busy && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  savePending(undefined, pending.key);
+                  setFormError('');
+                }}
+              >
+                Заполнить новую заявку
+              </Button>
+            )}
           </form>
         </Modal>
       )}

@@ -14,7 +14,7 @@
   padding: 13px 16px;
   background: var(--widget-accent);
   color: white;
-  font-size: 13px;
+  font-size: var(--widget-font-size, 13px);
 }
 .widget__header > img {
   width: 28px;
@@ -38,7 +38,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 16px;
-  font-size: 12px;
+  font-size: var(--widget-font-size, 12px);
 }
 .widget__bubble {
   padding: 12px 14px;
@@ -61,7 +61,7 @@
   background: var(--widget-message);
 }
 .widget__composer input {
-  font-size: 11px;
+  font-size: var(--widget-font-size, 11px);
   min-height: 38px;
   background: none;
   color: var(--widget-text);
@@ -80,6 +80,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
+  max-width: 100%;
   min-width: 46px;
   min-height: 46px;
   padding: 12px;
@@ -104,7 +105,7 @@
     font-size: 9px;
   }
   .widget__header {
-    font-size: 12px;
+    font-size: var(--widget-font-size, 12px);
   }
 }
 .widget__launch,
@@ -126,4 +127,14 @@
   .widget__composer button:hover {
     background-color: #1717140a;
   }
+}
+
+.widget__launch > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget__launch > svg {
+  flex-shrink: 0;
 }

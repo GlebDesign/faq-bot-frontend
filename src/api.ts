@@ -34,7 +34,10 @@ export function readDemo(storageKey = key): DB {
 export function writeDemo(db: DB, storageKey = key) {
   localStorage.setItem(storageKey, JSON.stringify(db));
 }
-export async function httpRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function httpResponse<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<{ data: T; headers: Headers }> {
   const headers = new Headers(options.headers);
   if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   let response: Response;
@@ -62,12 +65,15 @@ export async function httpRequest<T>(path: string, options: RequestInit = {}): P
       error?.code ?? error?.error?.code,
     );
   }
-  if (response.status === 204) return undefined as T;
+  if (response.status === 204) return { data: undefined as T, headers: response.headers };
   try {
-    return await response.json();
+    return { data: await response.json(), headers: response.headers };
   } catch {
     throw new ApiError(502, 'Сервер вернул некорректный ответ. Попробуйте позже.');
   }
+}
+export async function httpRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  return (await httpResponse<T>(path, options)).data;
 }
 /** Typed transport. Mock routes stay behind the same REST boundary as the future Go API. */
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {

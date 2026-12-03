@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { Check, Copy, MessageSquare, Send, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import { defaultWidget } from '../data';
 import { useStore } from '../store';
 import type { Message, WidgetConfig } from '../types';
-import { Badge, Button, Field, Heading, Panel, Select } from '../ui';
+import { Badge, Button, Field, Heading, Modal, Panel, Select } from '../ui';
 import { demoAnswer } from './Testing';
+import { useSession } from '../auth/AuthProvider';
+import { useWidgetSettings } from '../hooks/useWidgetSettings';
+import { WidgetLauncher } from '../components/WidgetLauncher';
+import { readWidgetPreview, widgetPreviewKey, writeWidgetPreview } from '../widget-preview';
 export function WidgetPreview({ config, live = false }: { config: WidgetConfig; live?: boolean }) {
   const { id } = useParams();
   const storageKey = `faq-visitor-${id}`;
@@ -32,7 +36,8 @@ export function WidgetPreview({ config, live = false }: { config: WidgetConfig; 
     '--widget-message': config.messageColor,
     '--widget-text': config.textColor,
     '--widget-radius': `${config.radius}px`,
-    fontFamily: config.font,
+    fontFamily: config.font === 'system' ? 'system-ui, sans-serif' : config.font,
+    '--widget-font-size': config.fontSize ? `${config.fontSize}px` : undefined,
   } as CSSProperties;
   return (
     <div className="widget" style={style}>
@@ -142,16 +147,27 @@ export function WidgetPreview({ config, live = false }: { config: WidgetConfig; 
 }
 export function WidgetPage() {
   const { id } = useParams();
-  const { db, update, toast } = useStore();
-  const [config, setConfig] = useState<WidgetConfig>(
-    () =>
-      db.widgets[id!] || {
-        ...defaultWidget,
-        name: `Консультант ${db.projects.find((p) => p.id === id)?.name || ''}`,
-      },
-  );
+  const { user } = useSession();
+  return <WidgetEditor key={`${user?.accountId}:${user?.id}:${id}`} />;
+}
+function WidgetEditor() {
+  const { id } = useParams();
+  const { toast } = useStore();
+  const { remote, config, setConfig, status, error, conflict, busy, pending, run, reload } =
+    useWidgetSettings(id!);
+  const [confirmation, setConfirmation] = useState<'reset' | 'reload' | null>(null);
   const [tab, setTab] = useState('code');
   const fileRef = useRef<HTMLInputElement>(null);
+  const previewToken = useRef(crypto.randomUUID()).current;
+  const [previewActive, setPreviewActive] = useState(false);
+  useEffect(() => {
+    if (!previewActive || !id) return;
+    try {
+      writeWidgetPreview(previewToken, id, config);
+    } catch {
+      /* The next explicit preview action reports storage errors. */
+    }
+  }, [config, id, previewActive, previewToken]);
   const change = <K extends keyof WidgetConfig>(k: K, v: WidgetConfig[K]) =>
     setConfig((c) => ({ ...c, [k]: v }));
   const code = `<script src="${location.origin}/loader.js" data-agent="${id}" defer></script>`;
@@ -163,6 +179,22 @@ export function WidgetPage() {
       toast('Не удалось скопировать. Выделите код вручную.');
     }
   };
+  if (status !== 'ready')
+    return (
+      <div className="empty">
+        <h1>
+          {status === 'loading' ? 'Загружаем настройки виджета' : 'Не удалось загрузить настройки'}
+        </h1>
+        {status === 'loading' ? (
+          <p role="status">Подождите немного…</p>
+        ) : (
+          <>
+            <p role="alert">{error}</p>
+            <Button onClick={reload}>Повторить загрузку</Button>
+          </>
+        )}
+      </div>
+    );
   return (
     <>
       <Heading
@@ -175,142 +207,239 @@ export function WidgetPage() {
           <p className="text text--small text--muted">
             Изменения сразу отображаются в предпросмотре
           </p>
-          <div className="layout-grid layout-grid--two widget-settings__fields">
-            <div>
-              <h4>Содержание</h4>
-              <div className="layout-row">
-                <span className="avatar">
-                  {config.avatar ? (
-                    <img className="avatar__image" src={config.avatar} alt="Аватар бота" />
-                  ) : (
-                    'A'
-                  )}
-                </span>
-                <button className="text-link" onClick={() => fileRef.current?.click()}>
-                  Заменить аватар
-                </button>
-                <input
-                  ref={fileRef}
-                  className="sr-only"
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    if (f.size > 1024 * 1024) {
-                      toast('Выберите изображение до 1 МБ');
-                      return;
-                    }
-                    const reader = new FileReader();
-                    reader.onload = () => change('avatar', String(reader.result));
-                    reader.readAsDataURL(f);
-                  }}
-                />
-              </div>
-              <Field
-                label="Название бота"
-                value={config.name}
-                onChange={(e) => change('name', e.target.value)}
-              />
-              <Field
-                label="Приветственное сообщение"
-                value={config.greeting}
-                onChange={(e) => change('greeting', e.target.value)}
-              />
-              <Field
-                label="Placeholder поля ввода"
-                value={config.placeholder}
-                onChange={(e) => change('placeholder', e.target.value)}
-              />
-              <label className="field">
-                <span>Иконка кнопки</span>
-                <Select value={config.icon} onValueChange={(value) => change('icon', value)}>
-                  <option value="chat">Чат</option>
-                  <option value="help">Вопрос</option>
-                </Select>
-              </label>
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={config.showLabel}
-                  onChange={(e) => change('showLabel', e.target.checked)}
-                />
-                Показать подпись на кнопке
-              </label>
-            </div>
-            <div>
-              <h4>Оформление</h4>
-              <div className="layout-grid layout-grid--two widget-settings__colors">
-                {(
-                  [
-                    ['color', 'Основной цвет'],
-                    ['background', 'Фон'],
-                    ['messageColor', 'Сообщения'],
-                    ['textColor', 'Текст'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <label className="field" key={key}>
-                    <span>{label}</span>
-                    <div className="color-field">
+          <form
+            id="widget-settings-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void run('save');
+            }}
+          >
+            <fieldset
+              disabled={busy || !!pending}
+              className="layout-grid layout-grid--two widget-settings__fields"
+            >
+              <div>
+                <h4>Содержание</h4>
+                {!remote && (
+                  <div className="layout-row">
+                    <span className="avatar">
+                      {config.avatar ? (
+                        <img className="avatar__image" src={config.avatar} alt="Аватар бота" />
+                      ) : (
+                        'A'
+                      )}
+                    </span>
+                    {!remote && (
+                      <button
+                        type="button"
+                        className="text-link"
+                        onClick={() => fileRef.current?.click()}
+                      >
+                        Заменить аватар
+                      </button>
+                    )}
+                    {!remote && (
                       <input
-                        aria-label={label}
-                        type="color"
-                        value={config[key]}
-                        onChange={(e) => change(key, e.target.value)}
+                        ref={fileRef}
+                        className="sr-only"
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          if (f.size > 1024 * 1024) {
+                            toast('Выберите изображение до 1 МБ');
+                            return;
+                          }
+                          const reader = new FileReader();
+                          reader.onload = () => change('avatar', String(reader.result));
+                          reader.readAsDataURL(f);
+                        }}
                       />
-                      <span>{config[key].toUpperCase()}</span>
-                    </div>
-                  </label>
-                ))}
-              </div>
-              <label className="field">
-                <span>Шрифт</span>
-                <Select value={config.font} onValueChange={(value) => change('font', value)}>
-                  <option>Manrope</option>
-                  <option>Arial</option>
-                  <option>Georgia</option>
-                </Select>
-              </label>
-              <label className="field">
-                <span>Закругление · {config.radius} px</span>
-                <input
-                  type="range"
-                  min="0"
-                  max="24"
-                  value={config.radius}
-                  style={{ '--range-progress': `${(config.radius / 24) * 100}%` } as CSSProperties}
-                  onChange={(e) => change('radius', Number(e.target.value))}
+                    )}
+                  </div>
+                )}
+                <Field
+                  label="Название бота"
+                  required={remote}
+                  maxLength={remote ? 100 : undefined}
+                  value={config.name}
+                  onChange={(e) => change('name', e.target.value)}
                 />
-              </label>
-              <label className="field">
-                <span>Форма кнопки открытия</span>
-                <Select value={config.shape} onValueChange={(value) => change('shape', value)}>
-                  <option value="round">Круглая</option>
-                  <option value="square">Квадратная</option>
-                </Select>
-              </label>
-              <label className="field">
-                <span>Положение</span>
-                <Select
-                  value={config.position}
-                  onValueChange={(value) => change('position', value)}
-                >
-                  <option value="right">Справа снизу</option>
-                  <option value="left">Слева снизу</option>
-                </Select>
-              </label>
-              <Field
-                label="Отступ от края, px"
-                type="number"
-                min={8}
-                max={80}
-                value={config.offset}
-                onChange={(e) =>
-                  change('offset', Math.min(80, Math.max(8, Number(e.target.value))))
-                }
-              />
-            </div>
-          </div>
+                <Field
+                  label="Приветственное сообщение"
+                  required={remote}
+                  maxLength={remote ? 500 : undefined}
+                  value={config.greeting}
+                  onChange={(e) => change('greeting', e.target.value)}
+                />
+                <Field
+                  label="Placeholder поля ввода"
+                  required={remote}
+                  maxLength={remote ? 100 : undefined}
+                  value={config.placeholder}
+                  onChange={(e) => change('placeholder', e.target.value)}
+                />
+                <label className="field">
+                  <span>Иконка кнопки</span>
+                  <Select
+                    aria-label="Иконка кнопки"
+                    disabled={busy || !!pending}
+                    value={config.icon}
+                    onValueChange={(value) => change('icon', value)}
+                  >
+                    <option value="chat">Чат</option>
+                    <option value="help">Вопрос</option>
+                    {remote && <option value="message">Сообщение</option>}
+                  </Select>
+                </label>
+                {remote ? (
+                  <Field
+                    label="Подпись на кнопке"
+                    required
+                    maxLength={40}
+                    value={config.buttonLabel ?? ''}
+                    onChange={(event) => change('buttonLabel', event.target.value)}
+                  />
+                ) : (
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={config.showLabel}
+                      onChange={(e) => change('showLabel', e.target.checked)}
+                    />
+                    Показать подпись на кнопке
+                  </label>
+                )}
+              </div>
+              <div>
+                <h4>Оформление</h4>
+                <div className="layout-grid layout-grid--two widget-settings__colors">
+                  {(
+                    [
+                      ['color', 'Основной цвет'],
+                      ['background', 'Фон'],
+                      ['messageColor', 'Сообщения'],
+                      ['textColor', 'Текст'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <label className="field" key={key}>
+                      <span>{label}</span>
+                      <div className="color-field">
+                        <input
+                          aria-label={label}
+                          type="color"
+                          value={config[key]}
+                          onChange={(e) => change(key, e.target.value)}
+                        />
+                        <span>{config[key].toUpperCase()}</span>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+                <label className="field">
+                  <span>Шрифт</span>
+                  <Select
+                    aria-label="Шрифт"
+                    disabled={busy || !!pending}
+                    value={config.font}
+                    onValueChange={(value) => change('font', value)}
+                  >
+                    {(remote
+                      ? [
+                          ['system', 'Системный'],
+                          ['Arial', 'Arial'],
+                          ['Verdana', 'Verdana'],
+                        ]
+                      : [
+                          ['Manrope', 'Manrope'],
+                          ['Arial', 'Arial'],
+                          ['Georgia', 'Georgia'],
+                        ]
+                    ).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+                {remote && (
+                  <Field
+                    label="Размер шрифта, px"
+                    type="number"
+                    required
+                    min={12}
+                    max={24}
+                    step={1}
+                    value={config.fontSize ?? 16}
+                    onChange={(event) => change('fontSize', Number(event.target.value))}
+                  />
+                )}
+                <label className="field">
+                  <span>Закругление · {config.radius} px</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max={remote ? 32 : 24}
+                    value={config.radius}
+                    style={
+                      {
+                        '--range-progress': `${(config.radius / (remote ? 32 : 24)) * 100}%`,
+                      } as CSSProperties
+                    }
+                    onChange={(e) => change('radius', Number(e.target.value))}
+                  />
+                </label>
+                <label className="field">
+                  <span>Форма кнопки открытия</span>
+                  <Select
+                    aria-label="Форма кнопки открытия"
+                    disabled={busy || !!pending}
+                    value={config.shape}
+                    onValueChange={(value) => change('shape', value)}
+                  >
+                    <option value="round">Круглая</option>
+                    <option value="square">Квадратная</option>
+                    {remote && <option value="rounded">Скруглённая</option>}
+                  </Select>
+                </label>
+                <label className="field">
+                  <span>Положение</span>
+                  <Select
+                    aria-label="Положение"
+                    disabled={busy || !!pending}
+                    value={config.position}
+                    onValueChange={(value) => change('position', value)}
+                  >
+                    <option value="right">Справа снизу</option>
+                    <option value="left">Слева снизу</option>
+                  </Select>
+                </label>
+                <Field
+                  label={remote ? 'Отступ по горизонтали, px' : 'Отступ от края, px'}
+                  type="number"
+                  required={remote}
+                  min={remote ? 0 : 8}
+                  max={remote ? 64 : 80}
+                  step={1}
+                  value={config.offset}
+                  onChange={(e) => change('offset', Number(e.target.value))}
+                />
+                {remote && (
+                  <Field
+                    label="Отступ по вертикали, px"
+                    type="number"
+                    required
+                    min={0}
+                    max={64}
+                    step={1}
+                    value={config.offsetY ?? config.offset}
+                    onChange={(event) => change('offsetY', Number(event.target.value))}
+                  />
+                )}
+              </div>
+            </fieldset>
+          </form>
         </Panel>
         <div className="layout-stack">
           <Panel>
@@ -325,16 +454,7 @@ export function WidgetPage() {
                   padding: `12px ${config.offset}px 0`,
                 }}
               >
-                <span
-                  className="widget__launch"
-                  style={{
-                    background: config.color,
-                    borderRadius: config.shape === 'round' ? 40 : 10,
-                  }}
-                >
-                  {config.icon === 'help' ? '?' : <MessageSquare size={20} />}{' '}
-                  {config.showLabel && 'Задать вопрос'}
-                </span>
+                <WidgetLauncher config={config} />
               </div>
             </div>
           </Panel>
@@ -383,40 +503,109 @@ export function WidgetPage() {
                 </Link>
               </>
             )}
+            {error && (
+              <p className="text text--error" role="alert">
+                {error}
+              </p>
+            )}
+            {conflict && (
+              <Button
+                className="button--full"
+                variant="secondary"
+                onClick={() => setConfirmation('reload')}
+              >
+                Загрузить актуальные настройки
+              </Button>
+            )}
             <Button
               className="button--full"
-              onClick={() => {
-                update((d) => {
-                  d.widgets[id!] = { ...config, published: true };
-                  const p = d.projects.find((p) => p.id === id);
-                  if (p) {
-                    p.active = true;
-                    p.progress = 100;
-                  }
-                });
-                toast('Настройки сохранены');
-              }}
+              type="submit"
+              form="widget-settings-form"
+              disabled={busy || conflict}
             >
               <Check size={16} />
-              Завершить настройку
+              {busy
+                ? 'Сохраняем…'
+                : pending
+                  ? pending.operation === 'reset'
+                    ? 'Повторить сброс'
+                    : 'Повторить сохранение'
+                  : remote
+                    ? 'Сохранить настройки'
+                    : 'Завершить настройку'}
+            </Button>
+            <Button
+              className="button--full"
+              variant="secondary"
+              disabled={busy || !!pending || conflict}
+              onClick={() => setConfirmation('reset')}
+            >
+              Сбросить настройки
             </Button>
             <Link
               className="button button--secondary button--full"
-              to={`/widget-demo/${id}`}
+              to={`/widget-demo/${id}?preview=${previewToken}`}
               target="_blank"
+              rel="noopener"
+              onClick={(event) => {
+                try {
+                  writeWidgetPreview(previewToken, id!, config);
+                  setPreviewActive(true);
+                } catch {
+                  event.preventDefault();
+                  toast('Не удалось открыть предпросмотр. Освободите память браузера.');
+                }
+              }}
             >
               Открыть внешний виджет
             </Link>
           </Panel>
         </div>
       </div>
+      {confirmation && (
+        <Modal
+          title={confirmation === 'reset' ? 'Сбросить настройки?' : 'Загрузить настройки сервера?'}
+          onClose={() => setConfirmation(null)}
+        >
+          <p>Несохранённые изменения в форме будут заменены.</p>
+          <div className="layout-row">
+            <Button
+              onClick={() => {
+                const action = confirmation;
+                setConfirmation(null);
+                if (action === 'reset') void run('reset');
+                else reload();
+              }}
+            >
+              Подтвердить
+            </Button>
+            <Button variant="secondary" onClick={() => setConfirmation(null)}>
+              Отмена
+            </Button>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }
 export function WidgetDemo() {
   const { id } = useParams();
   const { db } = useStore();
-  const config = db.widgets[id!] || defaultWidget;
+  const route = useLocation();
+  const previewToken = new URLSearchParams(route.search).get('preview');
+  const [snapshot, setSnapshot] = useState<WidgetConfig | null>(() =>
+    previewToken ? readWidgetPreview(previewToken, id!) : null,
+  );
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (previewToken && (event.key === widgetPreviewKey(previewToken) || event.key === null))
+        setSnapshot(readWidgetPreview(previewToken, id!));
+    };
+    setSnapshot(previewToken ? readWidgetPreview(previewToken, id!) : null);
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, [previewToken, id]);
+  const config = snapshot || db.widgets[id!] || defaultWidget;
   const embedded = new URLSearchParams(location.search).has('embed');
   const [open, setOpen] = useState(embedded);
   useEffect(() => {
@@ -430,6 +619,14 @@ export function WidgetDemo() {
       /* Invalid parent origin is ignored. */
     }
   }, [embedded, id]);
+  if (previewToken && !snapshot)
+    return (
+      <div className="empty">
+        <h1>Предпросмотр недоступен</h1>
+        <p>Откройте его заново из настроек виджета.</p>
+        <Link to="/app">Вернуться в кабинет</Link>
+      </div>
+    );
   return (
     <div className={embedded ? 'widget-demo widget-demo--embedded' : 'widget-demo'}>
       {!embedded && (
@@ -445,7 +642,8 @@ export function WidgetDemo() {
           className="widget-demo__window"
           style={{
             [config.position === 'right' ? 'right' : 'left']: embedded ? 0 : config.offset,
-            bottom: embedded ? 0 : config.offset,
+            bottom: embedded ? 0 : (config.offsetY ?? config.offset),
+            maxWidth: embedded ? '100%' : `calc(100vw - ${2 * config.offset}px)`,
           }}
         >
           <button
@@ -463,20 +661,7 @@ export function WidgetDemo() {
           <WidgetPreview config={config} live />
         </div>
       ) : (
-        <button
-          className="widget__launch widget__launch--floating"
-          style={{
-            background: config.color,
-            borderRadius: config.shape === 'round' ? 40 : 10,
-            [config.position === 'right' ? 'right' : 'left']: config.offset,
-            bottom: config.offset,
-          }}
-          onClick={() => setOpen(true)}
-          aria-label="Открыть чат"
-        >
-          <MessageSquare size={24} />
-          {config.showLabel && 'Задать вопрос'}
-        </button>
+        <WidgetLauncher config={config} floating onClick={() => setOpen(true)} />
       )}
     </div>
   );
