@@ -286,7 +286,15 @@ export function PackageOperator() {
 
   return (
     <div className="account-page package-operator">
-      <Heading title="Решение по заявке" sub="Укажите UUID заявки и основание решения" />
+      <Heading
+        title="Решение по заявке"
+        sub="Укажите UUID заявки и основание решения"
+        action={
+          <Link className="text-link" to="/app/platform/support">
+            Обработка поддержки
+          </Link>
+        }
+      />
       <Panel>
         <form
           onSubmit={(event) => {

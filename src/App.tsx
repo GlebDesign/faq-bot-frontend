@@ -21,6 +21,7 @@ import {
   X,
   LogOut,
   History,
+  Inbox as InboxIcon,
   ChevronRight,
 } from 'lucide-react';
 import { StoreProvider, useStore } from './store';
@@ -34,6 +35,9 @@ import { Statistics, Inbox, Partner } from './pages/Account';
 import { AccountSettings } from './pages/AccountSettings';
 import { PackageOperator, Tokens, useBalance } from './pages/Tokens';
 import { Audit } from './pages/Audit';
+import { VisitorWidget } from './pages/VisitorWidget';
+import { ContactRequests } from './pages/ContactRequests';
+import { SupportOperator } from './pages/SupportOperator';
 import { Support } from './pages/Support';
 import { AuthProvider, useSession } from './auth/AuthProvider';
 import { authErrorMessage } from './auth/api';
@@ -46,6 +50,7 @@ const nav = [
   { to: '/app', label: 'Проекты', icon: LayoutGrid, end: true },
   { to: '/app/statistics', label: 'Общая статистика', icon: ChartNoAxesColumn },
   { to: '/app/tokens', label: 'Обращения', icon: Database },
+  { to: '/app/contact-requests', label: 'Заявки на связь', icon: InboxIcon },
   { to: '/app/support', label: 'Поддержка', icon: Headphones },
 ];
 function Shell() {
@@ -363,6 +368,7 @@ export function App() {
             <Route path="/login" element={<Auth key="login" />} />
             <Route path="/register" element={<Auth key="register" register />} />
             <Route path="/widget-demo/:id" element={<WidgetDemo />} />
+            <Route path="/widget/:id" element={<VisitorWidget />} />
             <Route path="/app" element={<Shell />}>
               <Route index element={<Dashboard />} />
               <Route path="statistics" element={<Statistics />} />
@@ -370,6 +376,8 @@ export function App() {
               <Route path="tokens" element={<Tokens />} />
               <Route path="platform/package-requests" element={<PackageOperator />} />
               <Route path="support" element={<Support />} />
+              <Route path="platform/support" element={<SupportOperator />} />
+              <Route path="contact-requests" element={<ContactRequests />} />
               <Route path="settings" element={<AccountSettings />} />
               <Route path="audit" element={<Audit />} />
               <Route path="partner" element={<Partner />} />

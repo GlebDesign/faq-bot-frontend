@@ -1,0 +1,117 @@
+.contact-requests__workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.contact-requests__list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 560px;
+}
+.contact-requests__list .search {
+  width: 100%;
+  flex: 0 0 46px;
+  height: 46px;
+  min-height: 46px;
+}
+.contact-requests__list .filter-pills {
+  flex-wrap: wrap;
+}
+.contact-requests__rows {
+  display: grid;
+  gap: 8px;
+}
+.contact-requests__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  text-align: left;
+  padding: 16px;
+  border-radius: 12px;
+  transition: background-color 160ms;
+}
+.contact-requests__row strong,
+.contact-requests__row span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.contact-requests__row--selected {
+  background: var(--accent-soft);
+}
+.contact-requests__row time {
+  text-align: right;
+}
+.contact-requests__content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.contact-requests__metadata {
+  margin: 0;
+  display: grid;
+  gap: 20px;
+}
+.contact-requests__metadata dt {
+  color: var(--secondary);
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.contact-requests__metadata dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.contact-requests__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.contact-requests__ids {
+  margin-top: 12px;
+  color: var(--secondary);
+}
+.contact-requests__ids summary {
+  cursor: pointer;
+  padding: 8px 0;
+}
+.contact-requests__ids dl {
+  margin-top: 16px;
+}
+.contact-requests__back {
+  display: none;
+}
+@media (hover: hover) {
+  .contact-requests__row:hover {
+    background: var(--muted);
+  }
+  .contact-requests__row--selected:hover {
+    background: #ffe7dd;
+  }
+}
+@media (max-width: 760px) {
+  .contact-requests__workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .contact-requests__details {
+    display: none;
+  }
+  .contact-requests__workspace--details .contact-requests__details {
+    display: block;
+  }
+  .contact-requests__workspace--details .contact-requests__list {
+    display: none;
+  }
+  .contact-requests__back {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    align-self: flex-start;
+  }
+  .contact-requests__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .contact-requests__row time {
+    text-align: left;
+  }
+}

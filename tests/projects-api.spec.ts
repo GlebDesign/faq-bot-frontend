@@ -280,3 +280,20 @@ test('Vite не раздаёт файлы состояния mock API', async ({
     await unlink(path);
   }
 });
+
+test('Vite не раздаёт приватные файлы интеграции Go, в том числе через @fs', async ({ page }) => {
+  const name = `test-private-${crypto.randomUUID()}.json`;
+  const path = `.go-integration/${name}`;
+  const marker = `private-go-${crypto.randomUUID()}`;
+  await mkdir('.go-integration', { recursive: true, mode: 0o700 });
+  await writeFile(path, JSON.stringify({ marker }), { mode: 0o600 });
+  try {
+    for (const url of [`/${path}`, `/@fs${process.cwd()}/${path}`]) {
+      const response = await page.request.get(url);
+      expect([403, 404]).toContain(response.status());
+      expect(await response.text()).not.toContain(marker);
+    }
+  } finally {
+    await unlink(path);
+  }
+});

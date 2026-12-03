@@ -10,7 +10,9 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "test": "playwright test",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "dev:go": "node integration/go-stack.mjs",
+    "test:go": "playwright test -c playwright.go.config.ts"
   },
   "dependencies": {
     "@fontsource/manrope": "^5.2.8",

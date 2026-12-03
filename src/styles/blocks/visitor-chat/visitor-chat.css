@@ -1,0 +1,67 @@
+.visitor-chat__exchange {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.visitor-chat__contact {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--widget-message);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.visitor-chat__contact .field {
+  margin: 0;
+}
+.visitor-chat__contact input[type='email'] {
+  background: var(--widget-bg);
+}
+.visitor-chat__consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.visitor-chat__consent span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.visitor-chat__contact .button {
+  background: var(--widget-accent);
+  font-size: 13px;
+}
+.visitor-chat__contact .text-link {
+  font-size: 12px;
+  align-self: flex-start;
+}
+.visitor-chat__contact-link {
+  text-align: left;
+  font-size: 13px;
+  min-height: 40px;
+}
+.visitor-chat__receipt {
+  border-radius: 12px;
+  background: var(--widget-message);
+  padding: 14px;
+  font-size: 13px;
+}
+.visitor-chat__error {
+  padding: 24px;
+}
+.visitor-chat .widget__bubble {
+  white-space: pre-wrap;
+}
+
+.visitor-chat__dismiss {
+  position: fixed;
+  right: 12px;
+  top: 12px;
+  z-index: 2;
+}
+.visitor-chat__error {
+  overflow-wrap: anywhere;
+  padding-top: 48px;
+}

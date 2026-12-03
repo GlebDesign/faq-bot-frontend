@@ -83,3 +83,9 @@
 @import './motion.css';
 
 @import './blocks/audit/audit.css';
+
+@import './blocks/contact-requests/contact-requests.css';
+
+@import './blocks/visitor-chat/visitor-chat.css';
+
+@import './blocks/support-operator/support-operator.css';
