@@ -79,3 +79,14 @@
     text-align: right;
   }
 }
+
+.token-package.token-package--catalog {
+  min-height: 0;
+  background: var(--muted);
+  box-shadow: none;
+}
+@media (max-width: 760px) {
+  .token-package.token-package--catalog {
+    display: flex;
+  }
+}

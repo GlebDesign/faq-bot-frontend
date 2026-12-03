@@ -20,6 +20,7 @@ import {
   Settings,
   X,
   LogOut,
+  History,
   ChevronRight,
 } from 'lucide-react';
 import { StoreProvider, useStore } from './store';
@@ -29,9 +30,10 @@ import { Dashboard, Overview, ProjectForm } from './pages/Projects';
 import { Materials, Processing } from './pages/Materials';
 import { Testing, AutoCheck } from './pages/Testing';
 import { WidgetPage, WidgetDemo } from './pages/Widget';
-import { Statistics, Inbox, Platform, Partner } from './pages/Account';
+import { Statistics, Inbox, Partner } from './pages/Account';
 import { AccountSettings } from './pages/AccountSettings';
 import { PackageOperator, Tokens, useBalance } from './pages/Tokens';
+import { Audit } from './pages/Audit';
 import { Support } from './pages/Support';
 import { AuthProvider, useSession } from './auth/AuthProvider';
 import { authErrorMessage } from './auth/api';
@@ -101,7 +103,12 @@ function Cabinet() {
           </button>
         </div>
         <nav>
-          {nav.map((n) => (
+          {[
+            ...nav,
+            ...(user?.role === 'owner' || (user?.role === 'admin' && user.auditRead)
+              ? [{ to: '/app/audit', label: 'Журнал действий', icon: History }]
+              : []),
+          ].map((n) => (
             <NavLink
               key={n.to}
               to={n.to}
@@ -179,7 +186,9 @@ function Cabinet() {
                   ? 'Настройки аккаунта'
                   : location.pathname === '/app/tokens'
                     ? 'Обращения'
-                    : nav.find((n) => n.to === location.pathname)?.label || 'Главная'}
+                    : location.pathname === '/app/audit'
+                      ? 'Журнал действий'
+                      : nav.find((n) => n.to === location.pathname)?.label || 'Главная'}
             </span>
           </div>
           <div className="topbar__actions">
@@ -209,6 +218,7 @@ function Cabinet() {
             <Button
               variant="dark"
               className="topbar__create-project"
+              aria-label="Создать проект"
               disabled={projectsStatus !== 'ready'}
               onClick={() => setCreate(true)}
             >
@@ -361,7 +371,7 @@ export function App() {
               <Route path="platform/package-requests" element={<PackageOperator />} />
               <Route path="support" element={<Support />} />
               <Route path="settings" element={<AccountSettings />} />
-              <Route path="audit" element={<Platform />} />
+              <Route path="audit" element={<Audit />} />
               <Route path="partner" element={<Partner />} />
               <Route path="projects/:id" element={<ProjectLayout />}>
                 <Route index element={<Overview />} />

@@ -143,17 +143,13 @@ function TestChat({ agent, scope }: { agent: string; scope: string }) {
             <>
               <label className="field">
                 <span>Диалог</span>
-                <select
-                  aria-label="Диалог"
-                  value={selection}
-                  onChange={(event) => setSelection(event.target.value)}
-                >
+                <Select aria-label="Диалог" value={selection} onValueChange={setSelection}>
                   {conversations.map((item) => (
                     <option key={item.id} value={item.id}>
                       {new Date(item.created_at).toLocaleString('ru-RU')} · {item.id.slice(0, 8)}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               {selection && (
                 <ChatHistory
@@ -341,9 +337,10 @@ function ChatHistory({
               />
               <Button
                 variant="dark"
+                aria-label="Отправить"
                 disabled={loading || sending || !message.trim() || [...message].length > 4000}
               >
-                <Send size={16} /> <span>Отправить</span>
+                <Send size={16} aria-hidden="true" /> <span>Отправить</span>
               </Button>
             </form>
           )}

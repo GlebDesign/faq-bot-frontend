@@ -44,6 +44,10 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
+  margin-top: 16px;
+}
+.tokens > .panel + .panel {
+  margin-top: 16px;
 }
 @media (min-width: 761px) and (max-width: 1250px) {
   .tokens__purchase {

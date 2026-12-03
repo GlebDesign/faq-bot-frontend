@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import { useSession } from '../auth/AuthProvider';
 import { useRetry } from '../api/retry';
-import { Button, Heading, Panel } from '../ui';
+import { Button, Heading, Panel, Select } from '../ui';
 import { cabinetError, operationKey } from '../api/cabinet';
 import { packagesApi } from '../api/packages';
 import type { Balance, Decision, Package, PackageRequest } from '../api/packages';
@@ -185,7 +185,7 @@ export function Tokens() {
         )}
         <div className="tokens__options">
           {catalog?.map((item) => (
-            <div className="token-package" key={item.id}>
+            <div className="token-package token-package--catalog" key={item.id}>
               <strong>{item.name}</strong>
               <p>{number(item.requests)} обращений</p>
               {canManage && (
@@ -285,7 +285,7 @@ export function PackageOperator() {
   }
 
   return (
-    <div className="account-page">
+    <div className="account-page package-operator">
       <Heading title="Решение по заявке" sub="Укажите UUID заявки и основание решения" />
       <Panel>
         <form
@@ -315,19 +315,24 @@ export function PackageOperator() {
             void decide({ id: field('id'), key: operationKey(), decision });
           }}
         >
-          <fieldset disabled={!!attempt || busy}>
+          <fieldset className="package-operator__fields" disabled={!!attempt || busy}>
             <label className="field">
               UUID заявки <input required name="id" pattern={uuidPattern} />
             </label>
             <label className="field">
               Действие
-              <select value={action} onChange={(event) => setAction(event.target.value)}>
+              <Select
+                aria-label="Действие"
+                value={action}
+                onValueChange={setAction}
+                disabled={!!attempt || busy}
+              >
                 {decisionOptions.map(([value, label]) => (
                   <option value={value} key={value}>
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             {action === 'external_order' && (
               <label className="field">
@@ -339,11 +344,11 @@ export function PackageOperator() {
               <>
                 <label className="field">
                   Код выдачи
-                  <select name="service">
+                  <Select name="service" aria-label="Код выдачи" disabled={!!attempt || busy}>
                     <option value="demo">Демо</option>
                     <option value="support">Поддержка</option>
                     <option value="correction">Коррекция</option>
-                  </select>
+                  </Select>
                 </label>
                 <label className="field">
                   UUID внутренней записи <input required name="reference" pattern={uuidPattern} />
@@ -353,13 +358,13 @@ export function PackageOperator() {
             {action === 'rejected' && (
               <label className="field">
                 Причина
-                <select name="reason">
+                <Select name="reason" aria-label="Причина" disabled={!!attempt || busy}>
                   {Object.entries(reasons).map(([value, label]) => (
                     <option key={value} value={value}>
                       {label}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
             {!attempt && <Button>Сохранить решение</Button>}
