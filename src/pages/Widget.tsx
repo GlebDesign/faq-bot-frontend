@@ -10,6 +10,8 @@ import { demoAnswer } from './Testing';
 import { useSession } from '../auth/AuthProvider';
 import { useWidgetSettings } from '../hooks/useWidgetSettings';
 import { WidgetLauncher } from '../components/WidgetLauncher';
+import { widgetEmbedCode } from '../widgetInstall';
+import { isLiveCabinet } from '../features';
 import { readWidgetPreview, widgetPreviewKey, writeWidgetPreview } from '../widget-preview';
 export function WidgetPreview({ config, live = false }: { config: WidgetConfig; live?: boolean }) {
   const { id } = useParams();
@@ -170,10 +172,17 @@ function WidgetEditor() {
   }, [config, id, previewActive, previewToken]);
   const change = <K extends keyof WidgetConfig>(k: K, v: WidgetConfig[K]) =>
     setConfig((c) => ({ ...c, [k]: v }));
-  const publicId = remote ? projectsDb.projects.find((project) => project.id === id)?.publicId : id;
-  const code = publicId
-    ? `<script src="${location.origin}/loader.js" data-agent="${publicId}" defer></script>`
-    : '';
+  const project = projectsDb.projects.find((project) => project.id === id);
+  const publicId = remote ? project?.publicId : id;
+  const canInstall = !remote || project?.status === 'published';
+  let code = '';
+  let codeError = '';
+  try {
+    if (publicId && canInstall)
+      code = widgetEmbedCode(publicId, import.meta.env.VITE_WIDGET_ORIGIN || location.origin);
+  } catch (failure) {
+    codeError = failure instanceof Error ? failure.message : 'Код подключения недоступен.';
+  }
 
   const copy = async () => {
     try {
@@ -468,38 +477,63 @@ function WidgetEditor() {
           </Panel>
           <Panel>
             <h3>Подключение</h3>
-            <div className="filter-pills">
-              <button
-                className={
-                  tab === 'code'
-                    ? 'filter-pills__button filter-pills__button--selected'
-                    : 'filter-pills__button'
-                }
-                onClick={() => setTab('code')}
-              >
-                Код на сайт
-              </button>
-              <button
-                className={
-                  tab === 'partner'
-                    ? 'filter-pills__button filter-pills__button--selected'
-                    : 'filter-pills__button'
-                }
-                onClick={() => setTab('partner')}
-              >
-                API партнёра
-              </button>
-            </div>
-            {tab === 'code' ? (
+            {!isLiveCabinet && (
+              <div className="filter-pills">
+                <button
+                  className={
+                    tab === 'code'
+                      ? 'filter-pills__button filter-pills__button--selected'
+                      : 'filter-pills__button'
+                  }
+                  onClick={() => setTab('code')}
+                >
+                  Код на сайт
+                </button>
+                <button
+                  className={
+                    tab === 'partner'
+                      ? 'filter-pills__button filter-pills__button--selected'
+                      : 'filter-pills__button'
+                  }
+                  onClick={() => setTab('partner')}
+                >
+                  API партнёра
+                </button>
+              </div>
+            )}
+            {tab === 'code' || isLiveCabinet ? (
               <>
-                <pre className="code">{code}</pre>
-                <Button variant="secondary" className="button--full" onClick={copy}>
+                {!canInstall && (
+                  <p>
+                    Проект ещё не опубликован. Сохраните настройки и проверьте ответы агента. Код
+                    подключения станет доступен после публикации.
+                  </p>
+                )}
+                {codeError && <p role="alert">{codeError}</p>}
+                {code && <pre className="code">{code}</pre>}
+                <Button
+                  variant="secondary"
+                  className="button--full"
+                  onClick={copy}
+                  disabled={!code}
+                >
                   <Copy size={16} />
                   Скопировать
                 </Button>
-                <p className="text text--small text--muted">
-                  Вставьте код перед закрывающим тегом &lt;/body&gt;.
-                </p>
+                {code && (
+                  <details>
+                    <summary>Как установить на сайт</summary>
+                    <p className="text text--small text--muted">
+                      Вставьте код перед закрывающим тегом &lt;/body&gt;. В Тильде подойдёт блок
+                      T123 или HEAD с атрибутом defer. Сохраните изменения и заново опубликуйте
+                      страницу.
+                    </p>
+                    <p className="text text--small text--muted">
+                      Для опубликованного сайта адрес виджета должен быть доступен по HTTPS.
+                      Локальный адрес подходит для проверки на этом компьютере.
+                    </p>
+                  </details>
+                )}
               </>
             ) : (
               <>

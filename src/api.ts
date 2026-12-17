@@ -34,22 +34,25 @@ export function readDemo(storageKey = key): DB {
 export function writeDemo(db: DB, storageKey = key) {
   localStorage.setItem(storageKey, JSON.stringify(db));
 }
+export type HttpOptions = RequestInit & { timeoutMs?: number };
 export async function httpResponse<T>(
   path: string,
-  options: RequestInit = {},
+  options: HttpOptions = {},
 ): Promise<{ data: T; headers: Headers }> {
+  const { timeoutMs = 10000, ...requestOptions } = options;
   const headers = new Headers(options.headers);
-  if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type'))
+    headers.set('Content-Type', 'application/json');
   let response: Response;
   try {
     response = await fetch(`${import.meta.env.VITE_API_URL || '/api'}${path}`, {
-      ...options,
+      ...requestOptions,
       headers,
       credentials: options.credentials ?? 'include',
       cache: 'no-store',
       signal: options.signal
-        ? AbortSignal.any([options.signal, AbortSignal.timeout(10000)])
-        : AbortSignal.timeout(10000),
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
+        : AbortSignal.timeout(timeoutMs),
     });
   } catch {
     throw new ApiError(
@@ -72,7 +75,7 @@ export async function httpResponse<T>(
     throw new ApiError(502, 'Сервер вернул некорректный ответ. Попробуйте позже.');
   }
 }
-export async function httpRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function httpRequest<T>(path: string, options: HttpOptions = {}): Promise<T> {
   return (await httpResponse<T>(path, options)).data;
 }
 /** Typed transport. Mock routes stay behind the same REST boundary as the future Go API. */

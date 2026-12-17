@@ -1,4 +1,4 @@
--- Grants from backend dev 195c70f docs/MIGRATIONS.md.
+-- Local integration grants for backend dev 8a27091 (schema 20).
 BEGIN;
 GRANT SELECT, INSERT ON public.users, public.accounts, public.account_members TO faq_api;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions TO faq_api;
@@ -28,4 +28,17 @@ GRANT INSERT ON public.quota_reservations, public.quota_usage_events TO faq_api;
 GRANT UPDATE (state, finalized_at) ON public.quota_reservations TO faq_api;
 GRANT UPDATE (state, result) ON public.ai_requests TO faq_api;
 GRANT UPDATE (status, answer) ON public.messages TO faq_api;
+GRANT SELECT, INSERT ON public.visitor_contact_requests TO faq_api;
+GRANT UPDATE (status) ON public.visitor_contact_requests TO faq_api;
+GRANT SELECT, INSERT ON public.visitor_contact_create_replays, public.visitor_contact_status_replays TO faq_api;
+GRANT SELECT ON public.widget_allowed_origins TO faq_api;
+GRANT SELECT, INSERT ON public.widget_sessions TO faq_api;
+GRANT SELECT (published) ON public.widget_configs TO faq_api;
+GRANT EXECUTE ON FUNCTION public.purge_expired_widget_sessions(),
+  public.purge_expired_visitor_contacts(), public.lock_active_widget_session(bytea,uuid) TO faq_api;
+GRANT SELECT, INSERT, UPDATE ON public.documents, public.document_versions, public.document_operations, public.jobs, public.job_outbox TO faq_api;
+GRANT SELECT ON public.visible_document_versions TO faq_api;
+GRANT SELECT, INSERT, DELETE ON public.document_originals TO faq_api;
+GRANT SELECT, INSERT ON public.document_index_chunks, public.job_inbox, public.message_sources TO faq_api;
+GRANT SELECT ON public.job_outbox_messages TO faq_api;
 COMMIT;

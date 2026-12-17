@@ -12,7 +12,8 @@
     "test": "playwright test",
     "test:e2e": "playwright test",
     "dev:go": "node integration/go-stack.mjs",
-    "test:go": "playwright test -c playwright.go.config.ts"
+    "test:go": "playwright test -c playwright.go.config.ts",
+    "dev:api": "node integration/frontend-api.mjs"
   },
   "dependencies": {
     "@fontsource/manrope": "^5.2.8",

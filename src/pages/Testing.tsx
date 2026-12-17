@@ -1,3 +1,5 @@
+import { isLiveCabinet } from '../features';
+import { UnavailableFeature } from '../components/UnavailableFeature';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Send } from 'lucide-react';
@@ -10,6 +12,7 @@ import { useRetry } from '../api/retry';
 import { chatApi } from '../api/chat';
 import type { ChatMessage, ChatReply, ChatStatus, Conversation } from '../api/chat';
 import { useBalance } from './Tokens';
+import { usePendingRefresh } from '../hooks/usePendingRefresh';
 export function demoAnswer(question: string) {
   const q = question.toLowerCase();
   if (/возврат|вернуть/.test(q))
@@ -102,9 +105,11 @@ function TestChat({ agent, scope }: { agent: string; scope: string }) {
         title="Проверка ответов"
         sub="Диалоги тестового чата"
         action={
-          <Link className="button button--secondary" to={`/app/projects/${agent}/auto-check`}>
-            Демо автопроверки
-          </Link>
+          !isLiveCabinet ? (
+            <Link className="button button--secondary" to={`/app/projects/${agent}/auto-check`}>
+              Автоматическая проверка
+            </Link>
+          ) : undefined
         }
       />
       <Panel className="testing__chat">
@@ -188,6 +193,7 @@ function ChatHistory({
   const [version, setVersion] = useState(0);
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
   const [attempt, saveAttempt] = useRetry<SendAttempt>(storageKey);
   const [response, setResponse] = useState<{ text: string; reply: ChatReply }>();
   const reply = response?.reply;
@@ -217,6 +223,13 @@ function ChatHistory({
 
   const saved = history.find((item) => item.id === (reply?.message_id ?? attempt?.messageID));
   const settled = saved && saved.status !== 'accepted' && saved.status !== 'generating';
+  usePendingRefresh(
+    history.some((item) => item.status === 'accepted' || item.status === 'generating') ||
+      (!!attempt?.messageID && !settled),
+    loading || !!historyError || sending,
+    () => setVersion((value) => value + 1),
+    id,
+  );
 
   useEffect(() => {
     if (!settled || !attempt || saved.id !== attempt.messageID) return;
@@ -231,7 +244,8 @@ function ChatHistory({
 
   async function send() {
     const current = attempt ?? { text: message, key: operationKey() };
-    if (!current.text.trim() || [...current.text].length > 4000 || sending) return;
+    if (!current.text.trim() || [...current.text].length > 4000 || sendingRef.current) return;
+    sendingRef.current = true;
     saveAttempt(current);
     setSendError('');
     setSending(true);
@@ -265,6 +279,7 @@ function ChatHistory({
         setSendError(cabinetError(error));
       }
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }
@@ -299,16 +314,19 @@ function ChatHistory({
               />
             ))}
             {latest && <ChatEntry {...latest} />}
-            {reply &&
-              'sources' in reply &&
-              reply.sources.map((source) => (
-                <details key={source.citation_id}>
-                  <summary>
-                    {source.display_name} · {source.locator}
-                  </summary>
-                  <p>{source.excerpt}</p>
-                </details>
-              ))}
+            {reply && 'sources' in reply && reply.sources.length > 0 && (
+              <section aria-label="Источники ответа">
+                <h3>Источники ответа</h3>
+                {reply.sources.map((source) => (
+                  <details key={source.citation_id}>
+                    <summary>
+                      {source.display_name} · {source.locator}
+                    </summary>
+                    <blockquote>{source.excerpt}</blockquote>
+                  </details>
+                ))}
+              </section>
+            )}
             <div ref={last} />
           </div>
           {sendError && <p role="alert">{sendError}</p>}
@@ -415,6 +433,16 @@ const questions = [
 ];
 const scores = [9, 9, 10, 8, 7, 9, 8, 9, 6, 9];
 export function AutoCheck() {
+  return isLiveCabinet ? (
+    <UnavailableFeature
+      title="Автоматическая проверка"
+      message="Автоматическая проверка пока недоступна. Используйте тестовый чат в проекте."
+    />
+  ) : (
+    <LocalAutoCheck />
+  );
+}
+function LocalAutoCheck() {
   const { id } = useParams();
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(0);

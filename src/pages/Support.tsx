@@ -9,6 +9,7 @@ import { useRetry } from '../api/retry';
 import { supportApi, supportCategories } from '../api/support';
 import type { SupportInput } from '../api/support';
 import { ticketView, useSupportTickets } from '../hooks/useSupportTickets';
+import { OperatorRequestLink } from '../components/OperatorRequestLink';
 
 const categories = [
   'Техническая проблема',
@@ -268,6 +269,7 @@ export function Support() {
               <div className="support__description">
                 <h3>Описание</h3>
                 <p className="text text--pre-wrap">{chosen.description}</p>
+                {remote && <OperatorRequestLink id={chosen.id} kind="support" />}
               </div>
               {chosen.attachment && (
                 <div className="support__attachment">

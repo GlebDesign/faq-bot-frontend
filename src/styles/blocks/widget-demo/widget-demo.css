@@ -43,6 +43,7 @@
 }
 .widget-demo--embedded .widget__messages {
   flex: 1;
+  min-height: 0;
   max-height: none;
 }
 .widget-demo--embedded .widget-demo__close {

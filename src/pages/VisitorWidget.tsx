@@ -14,6 +14,7 @@ import { WidgetLauncher } from '../components/WidgetLauncher';
 import { Button, Field } from '../ui';
 import { isDemoAuth } from '../auth/AuthProvider';
 import { WidgetDemo } from './Widget';
+import { usePendingRefresh } from '../hooks/usePendingRefresh';
 
 function parentOrigin() {
   const value = new URLSearchParams(location.search).get('parentOrigin');
@@ -23,9 +24,10 @@ function parentOrigin() {
     return null;
   }
 }
-function notify(type: string, agent: string) {
+function notify(type: string, agent: string, config?: VisitorSession['widget_config']) {
   const origin = parentOrigin();
-  if (origin && window.parent !== window) window.parent.postMessage({ type, agent }, origin);
+  if (origin && window.parent !== window)
+    window.parent.postMessage({ type, agent, ...(config ? { config } : {}) }, origin);
 }
 export function VisitorWidget() {
   const { id } = useParams();
@@ -40,6 +42,14 @@ function VisitorApp({ publicId }: { publicId: string }) {
   const [version, setVersion] = useState(0);
   const embedded = new URLSearchParams(location.search).has('embed');
   const [open, setOpen] = useState(embedded);
+  useEffect(() => {
+    if (!embedded) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') notify('faq:close', publicId);
+    };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [embedded, publicId]);
   function clearSession(value: VisitorSession | null) {
     try {
       sessionStorage.removeItem(cacheKey);
@@ -95,7 +105,7 @@ function VisitorApp({ publicId }: { publicId: string }) {
   }, [cacheKey, publicId, version]);
   useEffect(() => {
     if (!session) return;
-    notify('faq:ready', publicId);
+    notify('faq:ready', publicId, session.widget_config);
     const timer = setTimeout(
       () => {
         clearSession(session);
@@ -185,6 +195,12 @@ function VisitorChat({ session, restart }: { session: VisitorSession; restart: (
   );
   const [draft, setDraft] = useState(pending?.message ?? '');
   const end = useRef<HTMLDivElement>(null);
+  usePendingRefresh(
+    items.some((item) => item.status === 'accepted' || item.status === 'generating'),
+    loading || busy || blocked || !!error,
+    () => setVersion((value) => value + 1),
+    session.conversation_id,
+  );
   useEffect(() => {
     mounted.current = true;
     const request = new AbortController();

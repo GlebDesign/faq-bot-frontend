@@ -9,10 +9,25 @@ async function csrf(client: APIRequestContext) {
 }
 async function authenticate(client: APIRequestContext, email?: string) {
   const csrf_token = await csrf(client);
-  const response = await client.post(`/api/v1/auth/${email ? 'login' : 'register'}`, {
+  const options = {
     headers: { Origin: origin, 'X-CSRF-Token': csrf_token },
     data: { email: email ?? `go-${crypto.randomUUID()}@example.com`, password: 'demopassword' },
-  });
+  };
+  const path = `/api/v1/auth/${email ? 'login' : 'register'}`;
+  let response = await client.post(path, options);
+  if (response.status() === 429) {
+    // The full suite legitimately exceeds ten logins per minute from one IP.
+    // Respect the real server's Retry-After instead of relaxing its security limits.
+    test.setTimeout(100000);
+    const seconds = Number(response.headers()['retry-after']);
+    expect(Number.isFinite(seconds) && seconds > 0 && seconds <= 60).toBe(true);
+    await test.step('Ожидание Retry-After сервера авторизации', async () => {
+      const deadline = Date.now() + seconds * 1000 + 100;
+      while (Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, Math.min(5000, deadline - Date.now())));
+    });
+    response = await client.post(path, options);
+  }
   expect(response.status()).toBe(email ? 200 : 201);
   return response.json();
 }
@@ -410,4 +425,149 @@ test('Настоящий Go: 25 сохранений из UI не расходу
   ).json();
   expect(saved.config_revision).toBe(26);
   expect(saved.draft.name).toBe('Изменение 25');
+});
+
+test('Настоящий Go: входящая заявка, потеря ответа, статусы и изоляция компании', async ({
+  page,
+  context,
+  playwright,
+}) => {
+  await authenticate(context.request, 'demo@example.com');
+  const path = '/api/v1/contact-requests/00000000-0000-4000-8000-000000000501';
+  await page.goto('/#/app/contact-requests');
+  await expect(page.getByRole('link', { name: 'visitor@example.com', exact: true })).toBeVisible();
+  let lost = false;
+  let firstKey = '';
+  await page.route('**' + path, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    const key = route.request().headers()['idempotency-key'];
+    if (!lost) {
+      firstKey = key;
+      const response = await route.fetch();
+      expect(response.status()).toBe(200);
+      lost = true;
+      return route.abort('failed');
+    }
+    expect(key).toBe(firstKey);
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'Взять в работу', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Повторить изменение статуса' })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Повторить изменение статуса' }).click();
+  await expect(
+    page.locator('.contact-requests__details').getByText('В работе', { exact: true }),
+  ).toBeVisible();
+  await page.unroute('**' + path);
+  await page.getByRole('button', { name: 'Закрыть заявку', exact: true }).click();
+  await expect(
+    page.locator('.contact-requests__details').getByText('Закрыта', { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Взять в работу' })).toHaveCount(0);
+  const other = await playwright.request.newContext({ baseURL: origin });
+  await authenticate(other);
+  expect((await other.get(path)).status()).toBe(404);
+  expect((await (await other.get('/api/v1/contact-requests?limit=100')).json()).items).toEqual([]);
+  await other.dispose();
+});
+
+test('Настоящий Go: сессия опубликованного fixture и отсутствующий публичный runtime не подменяются', async ({
+  request,
+}) => {
+  const created = await request.post('/api/v1/widget/sessions', {
+    headers: { Origin: origin },
+    data: { agent_public_id: 'demo-go-faq' },
+  });
+  expect(created.status()).toBe(201);
+  const session = await created.json();
+  expect(session.widget_config.schema_version).toBe(1);
+  expect(session.consent_text).toContain('Учебная компания');
+  const denied = await request.post('/api/v1/widget/sessions', {
+    headers: { Origin: 'https://other.invalid' },
+    data: { agent_public_id: 'demo-go-faq' },
+  });
+  expect(denied.status()).toBe(403);
+  // This route is still planned. An explicit 404 must not become a fabricated chat answer.
+  expect(
+    (
+      await request.get('/api/v1/widget/messages', {
+        headers: { Authorization: `Bearer ${session.session_token}` },
+      })
+    ).status(),
+  ).toBe(404);
+});
+
+test('Настоящий Go: TXT загружается в PostgreSQL и остаётся pending без воркера', async ({
+  page,
+  context,
+}) => {
+  await authenticate(context.request);
+  const project = await agent(context.request, 'TXT через кабинет');
+  await page.goto(`/#/app/projects/${project.id}/sources`);
+  await page.getByRole('button', { name: /Загрузить файл/ }).click();
+  await page
+    .getByLabel('Файл материала')
+    .setInputFiles({
+      name: 'delivery.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Доставка по Воронежу занимает три дня.'),
+    });
+  const uploaded = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/agents/${project.id}/documents/upload`) &&
+      response.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: 'Добавить материал', exact: true }).click();
+  expect((await uploaded).status()).toBe(202);
+  await expect(page).toHaveURL(/\/processing$/);
+  await expect(page.getByRole('button', { name: 'delivery.txt', exact: true })).toBeVisible();
+  await expect(page.getByText('Ожидает обработки', { exact: true })).toBeVisible();
+  await expect(page.getByText('Материалы обработаны', { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'delivery.txt', exact: true })).toBeVisible();
+  const key = crypto.randomUUID();
+  const path = `/agents/${project.id}/documents`;
+  const input = { name: 'Контакты', text: 'Телефон поддержки: 12345.' };
+  const created = await mutation(context.request, path, 'POST', input, { key });
+  expect(created.status()).toBe(202);
+  const original = await created.json();
+  const repeated = await mutation(context.request, path, 'POST', input, { key });
+  expect(repeated.status()).toBe(202);
+  expect((await repeated.json()).id).toBe(original.id);
+  const list = await context.request.get('/api/v1' + path + '?limit=100');
+  expect(list.status()).toBe(200);
+  expect((await list.json()).items).toHaveLength(2);
+});
+
+test('Go MVP: нет примерных метрик и выдачи кода для черновика', async ({ page, context }) => {
+  await authenticate(context.request, 'demo@example.com');
+  const project = await agent(context.request, 'Черновик для настройки');
+  await page.goto('/#/app');
+  await expect(page.getByRole('link', { name: 'Общая статистика', exact: true })).toHaveCount(0);
+  await expect(page.getByText('92%', { exact: true })).toHaveCount(0);
+  await page.goto(`/#/app/projects/${project.id}/widget`);
+  await expect(page.getByRole('button', { name: 'Скопировать', exact: true })).toBeDisabled();
+  await expect(page.getByText('Проект ещё не опубликован.', { exact: false })).toBeVisible();
+  await expect(page.locator('pre.code')).toHaveCount(0);
+  await page.goto('/#/app/inbox');
+  await expect(page.getByText('Список вопросов пока недоступен.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Отправить/ })).toHaveCount(0);
+});
+
+test('Go: открытие поддержки по ссылке и проверка прав оператора', async ({ page, context }) => {
+  await authenticate(context.request, 'demo@example.com');
+  const result = await mutation(context.request, '/support/tickets', 'POST', {
+    category: 'other',
+    agent_id: null,
+    description: 'Обращение для проверки ссылки оператора',
+  });
+  expect(result.status()).toBe(201);
+  const ticket = await result.json();
+  await authenticate(context.request, 'operator@example.com');
+  await page.goto(`/#/app/platform/support?id=${ticket.id}`);
+  await expect(page.getByLabel('ID заявки поддержки')).toHaveValue(ticket.id);
+  await page.getByRole('button', { name: 'Изменить статус', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Результат операции' })).toBeVisible();
+  await expect(page.locator('.support-operator__result')).toContainText('В работе');
 });

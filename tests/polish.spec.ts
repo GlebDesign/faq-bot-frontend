@@ -90,3 +90,24 @@ test('оформление виджета сохраняется через но
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(page.locator('.page-heading')).toHaveCSS('animation-duration', '1e-05s');
 });
+
+test('мобильное меню: закрытые ссылки исключены из фокуса, Escape возвращает кнопку меню', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/login');
+  const login = page.getByRole('button', { name: 'Войти', exact: true });
+  if (await login.count()) {
+    await page.getByLabel('Электронная почта').fill('mobile@example.com');
+    await page.getByLabel('Пароль', { exact: true }).fill('demopassword');
+    await login.click();
+  }
+  await page.goto('/#/app');
+  const open = page.getByRole('button', { name: 'Открыть меню', exact: true });
+  await expect(page.locator('aside.sidebar')).toHaveAttribute('inert', '');
+  await open.click();
+  await expect(page.locator('aside.sidebar')).not.toHaveAttribute('inert', '');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('aside.sidebar')).toHaveAttribute('inert', '');
+  await expect(open).toBeFocused();
+});

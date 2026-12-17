@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api';
 import { supportApi, supportStatuses, supportCategories } from '../api/support';
 import type { SupportTicket } from '../api/support';
@@ -10,14 +10,16 @@ import { Button, Field, Heading, Panel, Select } from '../ui';
 type Target = 'in_progress' | 'resolved' | 'closed';
 export function SupportOperator() {
   const { user } = useSession();
-  return <Operator key={`${user?.id}:${user?.accountId}`} />;
+  const [params] = useSearchParams();
+  const initialId = params.get('id') ?? '';
+  return <Operator key={`${user?.id}:${user?.accountId}:${initialId}`} initialId={initialId} />;
 }
-function Operator() {
+function Operator({ initialId }: { initialId: string }) {
   const { user } = useSession();
   const [pending, setPending] = useRetry<{ key: string; id: string; status: Target }>(
     `faq-support-operator:${user?.accountId}:${user?.id}`,
   );
-  const [id, setId] = useState(pending?.id ?? '');
+  const [id, setId] = useState(pending?.id ?? initialId);
   const [status, setStatus] = useState<Target>(pending?.status ?? 'in_progress');
   const [result, setResult] = useState<SupportTicket>();
   const [error, setError] = useState('');

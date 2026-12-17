@@ -25,7 +25,7 @@ test('регистрация, новый проект, знания, прове�
   await expect(page.getByRole('heading', { name: 'Материалы обработаны' })).toBeVisible();
   await page.getByRole('link', { name: 'Перейти к проверке', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Тестовый чат' })).toBeVisible();
-  await page.getByRole('link', { name: 'Демо автопроверки', exact: true }).click();
+  await page.getByRole('link', { name: 'Автоматическая проверка', exact: true }).click();
   await page.getByRole('button', { name: 'Запустить проверку' }).click();
   await expect(page.getByRole('heading', { name: '8,4 / 10' })).toBeVisible();
   await page.getByRole('link', { name: 'Перейти к виджету', exact: true }).click();

@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { isLiveCabinet } from '../features';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -14,6 +15,8 @@ import type { Project } from '../types';
 import { Avatar, Badge, Button, Empty, Field, Heading, Modal, Panel, Progress } from '../ui';
 import { ApiError } from '../api';
 import { projectErrorMessage } from '../api/agents';
+import { documentsApi, documentError } from '../api/documents';
+import { isDemoAuth } from '../auth/AuthProvider';
 export function ProjectForm({ project, onClose }: { project?: Project; onClose: () => void }) {
   const { saveProject, loadProject, toast } = useStore();
   const navigate = useNavigate();
@@ -146,13 +149,18 @@ export function Dashboard() {
           <MessageSquare size={20} />
         </span>
         <div>
-          <h3>{unanswered} вопросов без ответа</h3>
+          <h3>{isLiveCabinet ? 'Заявки на связь' : `${unanswered} вопросов без ответа`}</h3>
           <p className="text text--muted text--small">
-            Добавьте материалы в базу знаний, чтобы улучшить ответы агентов
+            {isLiveCabinet
+              ? 'Обрабатывайте обращения посетителей в одном разделе'
+              : 'Добавьте материалы в базу знаний, чтобы улучшить ответы агентов'}
           </p>
         </div>
-        <Link className="button button--primary" to="/app/inbox">
-          Перейти к вопросам <ArrowRight size={16} />
+        <Link
+          className="button button--primary"
+          to={isLiveCabinet ? '/app/contact-requests' : '/app/inbox'}
+        >
+          {isLiveCabinet ? 'Открыть заявки' : 'Перейти к вопросам'} <ArrowRight size={16} />
         </Link>
       </div>
       <Heading title="Мои проекты" sub={`${db.projects.length} проекта`} />
@@ -228,7 +236,11 @@ export function Dashboard() {
                   </div>
                 </div>
                 <div className="layout-row project-list__metrics">
-                  {p.active ? (
+                  {isLiveCabinet ? (
+                    <span className="text text--small text--muted">
+                      {p.active ? 'Опубликован' : 'Черновик'}
+                    </span>
+                  ) : p.active ? (
                     <>
                       <div>
                         <strong>92%</strong>
@@ -279,14 +291,18 @@ export function Dashboard() {
             ].map((t, i) => (
               <div className={`checklist__row ${i > 1 ? 'text text--muted' : ''}`} key={t}>
                 <span
-                  className={`checklist__dot ${i === 0 ? 'checklist__dot--done' : i === 1 ? 'checklist__dot--current' : ''}`}
+                  className={`checklist__dot ${!isLiveCabinet && i === 0 ? 'checklist__dot--done' : !isLiveCabinet && i === 1 ? 'checklist__dot--current' : ''}`}
+                  aria-hidden="true"
                 >
-                  {i === 0 ? <Check size={15} /> : i === 1 ? '•' : ''}
+                  {isLiveCabinet ? i + 1 : i === 0 ? <Check size={15} /> : i === 1 ? '•' : ''}
                 </span>
                 {t}
               </div>
             ))}
-            <Link className="text-link" to={`/app/projects/${unfinished.id}/test`}>
+            <Link
+              className="text-link"
+              to={`/app/projects/${unfinished.id}${isLiveCabinet ? '/sources' : '/test'}`}
+            >
               Перейти к настройке →
             </Link>
           </Panel>
@@ -371,6 +387,24 @@ export function Overview() {
   const { db, update, toast, remoteProjects } = useStore();
   const p = db.projects.find((x) => x.id === id)!;
   const docs = db.documents.filter((d) => d.projectId === id);
+  const serverDocuments = !isDemoAuth && import.meta.env.VITE_MOCK_API !== 'true';
+  const [documentCount, setDocumentCount] = useState<number>();
+  const [documentsError, setDocumentsError] = useState('');
+  useEffect(() => {
+    if (!serverDocuments || !id) return;
+    const request = new AbortController();
+    setDocumentCount(undefined);
+    setDocumentsError('');
+    documentsApi
+      .list(id, request.signal)
+      .then((items) => {
+        if (!request.signal.aborted) setDocumentCount(items.length);
+      })
+      .catch((error) => {
+        if (!request.signal.aborted) setDocumentsError(documentError(error));
+      });
+    return () => request.abort();
+  }, [id, serverDocuments]);
   const count = db.conversations.filter((c) => c.projectId === id && !c.answered).length;
   return (
     <>
@@ -381,7 +415,11 @@ export function Overview() {
             <Avatar name="Б" />
             <h3>База знаний</h3>
           </div>
-          <h2 className="text text--large-number">{docs.length} материала</h2>
+          <h2 className="text text--large-number">
+            {serverDocuments ? (documentCount === undefined ? '—' : documentCount) : docs.length}{' '}
+            материала
+          </h2>
+          {documentsError && <p role="alert">{documentsError}</p>}
           <div className="layout-row layout-row--between">
             <span className="text text--small text--muted">Источники информации вашего агента</span>
             <Link className="text-link" to="materials">
@@ -420,20 +458,33 @@ export function Overview() {
       <div className="banner">
         <Avatar name="?" className="avatar--white" />
         <div>
-          <h3>{count} вопросов без ответа</h3>
+          <h3>{isLiveCabinet ? 'Проверьте ответы агента' : `${count} вопросов без ответа`}</h3>
           <p className="text text--small text--muted">
             Добавьте материалы, чтобы улучшить ответы агента
           </p>
         </div>
-        <Link className="button button--primary" to={`/app/inbox?project=${id}`}>
-          Посмотреть вопросы
+        <Link
+          className="button button--primary"
+          to={isLiveCabinet ? `/app/projects/${id}/test` : `/app/inbox?project=${id}`}
+        >
+          {isLiveCabinet ? 'Открыть тестовый чат' : 'Посмотреть вопросы'}
         </Link>
       </div>
       <h3 className="text text--section-label">Быстрые действия</h3>
       <div className="layout-grid layout-grid--three">
         {[
-          ['+', 'Добавить материалы', 'Загрузить файл, текст или медиа', 'sources'],
-          ['П', 'Проверить ответы', 'Ручная и автоматическая проверка', 'test'],
+          [
+            '+',
+            'Добавить материалы',
+            isLiveCabinet ? 'Загрузить файл или добавить текст' : 'Загрузить файл, текст или медиа',
+            'sources',
+          ],
+          [
+            'П',
+            'Проверить ответы',
+            isLiveCabinet ? 'Задать вопросы в тестовом чате' : 'Ручная и автоматическая проверка',
+            'test',
+          ],
           ['В', 'Настроить виджет', 'Изменить вид и подключение', 'widget'],
         ].map(([icon, t, d, path]) => (
           <Panel key={path}>

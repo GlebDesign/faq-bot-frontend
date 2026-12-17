@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Link,
   Navigate,
@@ -46,6 +46,7 @@ import { cabinetError } from './api/cabinet';
 import { packagesApi } from './api/packages';
 import type { Balance } from './api/packages';
 import { projectErrorMessage } from './api/agents';
+import { isLiveCabinet } from './features';
 const nav = [
   { to: '/app', label: 'Проекты', icon: LayoutGrid, end: true },
   { to: '/app/statistics', label: 'Общая статистика', icon: ChartNoAxesColumn },
@@ -62,6 +63,8 @@ function Cabinet() {
   const { db, toast, projectsStatus } = useStore();
   const { logout, user, status } = useSession();
   const [menu, setMenu] = useState(false);
+  const [mobile, setMobile] = useState(() => matchMedia('(max-width: 760px)').matches);
+  const sidebar = useRef<HTMLElement>(null);
   const [create, setCreate] = useState(false);
   const [profile, setProfile] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -70,6 +73,49 @@ function Cabinet() {
   const [balanceError, setBalanceError] = useState('');
   const [balanceVersion, setBalanceVersion] = useState(0);
   const canManage = user?.role === 'owner' || user?.role === 'admin';
+  useEffect(() => {
+    const query = matchMedia('(max-width: 760px)');
+    const change = () => {
+      setMobile(query.matches);
+      if (!query.matches) setMenu(false);
+    };
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  }, []);
+  useEffect(() => {
+    if (!mobile || !menu) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const targets = () =>
+      Array.from(
+        sidebar.current?.querySelectorAll<HTMLElement>('a[href],button:not([disabled])') ?? [],
+      );
+    targets()[0]?.focus();
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMenu(false);
+      }
+      if (event.key !== 'Tab') return;
+      const items = targets();
+      const first = items[0],
+        last = items.at(-1);
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    };
+    document.addEventListener('keydown', keyboard);
+    return () => {
+      document.body.style.overflow = overflow;
+      document.removeEventListener('keydown', keyboard);
+      previous?.focus();
+    };
+  }, [menu, mobile]);
   useEffect(() => {
     if (status !== 'authenticated' || !canManage) return;
     const controller = new AbortController();
@@ -94,7 +140,11 @@ function Cabinet() {
     return <Navigate to="/login" state={{ from: location.pathname + location.search }} replace />;
   return (
     <div className="app-shell">
-      <aside className={`sidebar ${menu ? 'sidebar--open' : ''}`}>
+      <aside
+        ref={sidebar}
+        inert={mobile && !menu}
+        className={`sidebar ${menu ? 'sidebar--open' : ''}`}
+      >
         <div className="layout-row layout-row--between">
           <Link to="/app" onClick={() => setMenu(false)}>
             <Brand />
@@ -109,7 +159,7 @@ function Cabinet() {
         </div>
         <nav>
           {[
-            ...nav,
+            ...nav.filter((item) => !isLiveCabinet || item.to !== '/app/statistics'),
             ...(user?.role === 'owner' || (user?.role === 'admin' && user.auditRead)
               ? [{ to: '/app/audit', label: 'Журнал действий', icon: History }]
               : []),
@@ -199,8 +249,10 @@ function Cabinet() {
           <div className="topbar__actions">
             <Link
               className="icon-button"
-              aria-label="Уведомления — вопросы без ответа"
-              to="/app/inbox"
+              aria-label={
+                isLiveCabinet ? 'Открыть заявки на связь' : 'Уведомления — вопросы без ответа'
+              }
+              to={isLiveCabinet ? '/app/contact-requests' : '/app/inbox'}
             >
               <Bell size={20} />
             </Link>
@@ -315,21 +367,23 @@ export function ProjectLayout() {
           ['/materials', 'База и проверка'],
           ['/widget', 'Виджет и подключение'],
           ['/analytics', 'Аналитика'],
-        ].map(([path, label]) => (
-          <NavLink
-            key={path}
-            end={!path}
-            to={base + path}
-            className={({ isActive }) =>
-              isActive ||
-              (path === '/materials' && /test|processing|sources|auto-check/.test(loc.pathname))
-                ? 'project-tabs__link project-tabs__link--active'
-                : 'project-tabs__link'
-            }
-          >
-            {label}
-          </NavLink>
-        ))}
+        ]
+          .filter(([path]) => !isLiveCabinet || path !== '/analytics')
+          .map(([path, label]) => (
+            <NavLink
+              key={path}
+              end={!path}
+              to={base + path}
+              className={({ isActive }) =>
+                isActive ||
+                (path === '/materials' && /test|processing|sources|auto-check/.test(loc.pathname))
+                  ? 'project-tabs__link project-tabs__link--active'
+                  : 'project-tabs__link'
+              }
+            >
+              {label}
+            </NavLink>
+          ))}
       </nav>
       {setup && (
         <div className="steps">

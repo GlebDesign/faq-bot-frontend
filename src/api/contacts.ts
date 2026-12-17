@@ -1,7 +1,7 @@
 import { ApiError, httpRequest } from '../api';
 import { cabinetMutation, listPages } from './cabinet';
 
-// Planned REST draft.4, backend dev 195c70f11e8fae9ffb466509105e9a763b7c992f.
+// Implemented cabinet REST, backend dev 3df67e9. Public messages remain planned.
 export const contactStatuses = {
   new: 'Новая',
   in_progress: 'В работе',

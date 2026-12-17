@@ -12,9 +12,18 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { useStore } from '../store';
+import { isDemoAuth } from '../auth/AuthProvider';
+import { ServerMaterials } from './ServerMaterials';
 import type { Document } from '../types';
 import { Badge, Button, Empty, Field, Heading, Modal, Panel, Progress, SearchField } from '../ui';
 export function Materials({ adding = false }: { adding?: boolean }) {
+  return !isDemoAuth && import.meta.env.VITE_MOCK_API !== 'true' ? (
+    <ServerMaterials adding={adding} />
+  ) : (
+    <LocalMaterials adding={adding} />
+  );
+}
+function LocalMaterials({ adding = false }: { adding?: boolean }) {
   const { id } = useParams();
   const { db, update, toast } = useStore();
   const navigate = useNavigate();
@@ -380,6 +389,13 @@ export function Materials({ adding = false }: { adding?: boolean }) {
   );
 }
 export function Processing() {
+  return !isDemoAuth && import.meta.env.VITE_MOCK_API !== 'true' ? (
+    <ServerMaterials processing />
+  ) : (
+    <LocalProcessing />
+  );
+}
+function LocalProcessing() {
   const { id } = useParams();
   const { db, update } = useStore();
   const [progress, setProgress] = useState(0);

@@ -1,9 +1,18 @@
+import { isLiveCabinet } from '../features';
+import { UnavailableFeature } from '../components/UnavailableFeature';
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, MessageSquare, Paperclip, Send } from 'lucide-react';
 import { useStore } from '../store';
 import { Avatar, Badge, Button, Empty, Heading, Panel, SearchField, Select } from '../ui';
-export function Statistics({ project = false }: { project?: boolean }) {
+export function Statistics(props: { project?: boolean }) {
+  return isLiveCabinet ? (
+    <UnavailableFeature title="Статистика" message="Статистика пока недоступна." />
+  ) : (
+    <LocalStatistics {...props} />
+  );
+}
+function LocalStatistics({ project = false }: { project?: boolean }) {
   const { id } = useParams();
   const { db } = useStore();
   const [period, setPeriod] = useState('30');
@@ -141,6 +150,16 @@ export function Statistics({ project = false }: { project?: boolean }) {
   );
 }
 export function Inbox() {
+  return isLiveCabinet ? (
+    <UnavailableFeature
+      title="Вопросы без ответа"
+      message="Список вопросов пока недоступен. Контакты посетителей находятся в разделе «Заявки на связь»."
+    />
+  ) : (
+    <LocalInbox />
+  );
+}
+function LocalInbox() {
   const { db, update, toast } = useStore();
   const [params] = useSearchParams();
   const [search, setSearch] = useState('');
@@ -353,6 +372,16 @@ export function Inbox() {
   );
 }
 export function Partner() {
+  return isLiveCabinet ? (
+    <UnavailableFeature
+      title="Партнёрское подключение"
+      message="Партнёрское подключение пока недоступно."
+    />
+  ) : (
+    <LocalPartner />
+  );
+}
+function LocalPartner() {
   return (
     <>
       <Heading

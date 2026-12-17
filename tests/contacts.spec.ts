@@ -512,3 +512,79 @@ test('Внешний виджет: заявка из iframe, мобильный 
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('Loader: опубликованное оформление, безопасные сообщения, маленький экран и Escape', async ({
+  page,
+}) => {
+  const { createServer } = await import('node:http');
+  const server = createServer((_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    // A plain head script and a duplicate installation must still produce one widget.
+    res.end(
+      `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><script src="${origin}/loader.js" data-agent="demo-faq"></script></head><body><h1>Сайт компании</h1><script src="${origin}/loader.js" data-agent="demo-faq" defer></script></body></html>`,
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as { port: number }).port;
+  try {
+    await page.setViewportSize({ width: 360, height: 400 });
+    await page.addInitScript(() => {
+      (window as Window & { readyMessages?: unknown[] }).readyMessages = [];
+      addEventListener('message', (event) => {
+        if (event.data?.type === 'faq:ready')
+          (window as Window & { readyMessages: unknown[] }).readyMessages.push(event.data);
+      });
+    });
+    await page.route('**/api/v1/widget/sessions', async (route) => {
+      const response = await route.fetch();
+      const value = await response.json();
+      value.widget_config = {
+        ...value.widget_config,
+        primary_color: '#123456',
+        font_family: 'Arial',
+        font_size: 20,
+        button_shape: 'square',
+        icon_id: 'help',
+        position: 'bottom_left',
+        offset_x: 64,
+        offset_y: 64,
+        button_label: 'Напишите нам',
+      };
+      await route.fulfill({ response, json: value });
+    });
+    await page.goto(`http://127.0.0.1:${port}`);
+    const launcher = page.getByRole('button', { name: 'Открыть FAQ-бот' });
+    await expect(launcher).toHaveAttribute('data-icon', 'help');
+    await expect(launcher).toHaveCSS('background-color', 'rgb(18, 52, 86)');
+    await expect(launcher).toHaveCSS('border-radius', '0px');
+    await expect(launcher).toHaveText('Напишите нам');
+    expect(
+      await launcher.locator('svg').evaluate((node) => node.previousElementSibling?.textContent),
+    ).toBe('Напишите нам');
+    expect(await page.locator('#faq-widget-root').count()).toBe(1);
+    const messages = await page.evaluate(() =>
+      JSON.stringify((window as Window & { readyMessages?: unknown[] }).readyMessages),
+    );
+    expect(messages).not.toContain('session_token');
+    expect(messages).not.toContain('csrf_token');
+    await page.evaluate(() =>
+      window.postMessage(
+        { type: 'faq:ready', agent: 'demo-faq', config: { primary_color: '#ffffff' } },
+        '*',
+      ),
+    );
+    await expect(launcher).toHaveCSS('background-color', 'rgb(18, 52, 86)');
+    await launcher.click();
+    const box = await page.locator('iframe').boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.y).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(400);
+    const widget = page.frameLocator('iframe');
+    await widget.getByRole('textbox', { name: 'Сообщение в виджете' }).press('Escape');
+    await expect(page.locator('iframe')).toBeHidden();
+    await expect(launcher).toBeFocused();
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

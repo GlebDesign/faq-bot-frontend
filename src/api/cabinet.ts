@@ -36,9 +36,11 @@ export async function cabinetMutation<T>(
   method: 'POST' | 'PATCH' | 'DELETE',
   key?: string,
   data?: object,
+  options: { timeoutMs?: number } = {},
 ) {
   const csrf = await getCSRF();
   return httpRequest<T>(path, {
+    ...options,
     method,
     headers: { 'X-CSRF-Token': csrf, ...(key ? { 'Idempotency-Key': key } : {}) },
     body: data === undefined ? undefined : JSON.stringify(data),

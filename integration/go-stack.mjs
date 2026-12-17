@@ -9,7 +9,7 @@ import { createServer } from 'node:net';
 import { startAuthProvider } from './auth-provider.mjs';
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const backendSha = '195c70f11e8fae9ffb466509105e9a763b7c992f';
+const backendSha = '8a270914b5affe407c55ed556e2333bc89f7ab85';
 const root = join(frontend, '.go-integration');
 mkdirSync(root, { recursive: true, mode: 0o700 });
 const ephemeral = process.env.GO_INTEGRATION_EPHEMERAL === '1';
@@ -25,6 +25,9 @@ const webPort = port('GO_FRONTEND_PORT', 5173),
   pgPort = port('GO_POSTGRES_PORT', 55432),
   authPort = port('GO_AUTH_PORT', 8091);
 const origin = `http://127.0.0.1:${webPort}`;
+const documentStorage = process.env.GO_DOCUMENT_STORAGE ?? 'postgres';
+const broker =
+  process.env.AMQP_URL || (documentStorage === 'postgres' ? 'amqp://127.0.0.1:5672/' : '');
 const children = [];
 let provider;
 let stopping = false;
@@ -155,19 +158,20 @@ try {
   for (const value of [webPort, apiPort, pgPort, authPort]) await free(value);
   let backend = process.env.GO_BACKEND_DIR
     ? resolve(process.env.GO_BACKEND_DIR)
-    : join(root, 'backend');
+    : join(root, `backend-${backendSha.slice(0, 12)}`);
   if (!existsSync(join(backend, '.git'))) {
     if (process.env.GO_BACKEND_DIR) throw Error('GO_BACKEND_DIR must be a Git checkout.');
     console.log('Fetching pinned Go backend...');
     await execute('git', ['init', backend]);
-    await execute('git', [
-      '-C',
-      backend,
-      'fetch',
-      '--depth=1',
-      'https://github.com/GlebDesign/faq-bot-backend.git',
-      backendSha,
-    ]);
+    const sibling = resolve(frontend, '../backend');
+    let source = 'https://github.com/GlebDesign/faq-bot-backend.git';
+    if (
+      existsSync(join(sibling, '.git')) &&
+      (await execute('git', ['-C', sibling, 'rev-parse', 'HEAD'])).trim() === backendSha &&
+      !(await execute('git', ['-C', sibling, 'status', '--porcelain'])).trim()
+    )
+      source = sibling;
+    await execute('git', ['-C', backend, 'fetch', '--depth=1', source, backendSha]);
     await execute('git', ['-C', backend, 'checkout', '--detach', 'FETCH_HEAD']);
   }
   const actual = (await execute('git', ['-C', backend, 'rev-parse', 'HEAD'])).trim();
@@ -270,6 +274,16 @@ try {
     cwd: join(backend, 'backend'),
     env: goEnv,
   });
+  if (!first && !ephemeral) {
+    const backup = join(data, `before-${backendSha.slice(0, 12)}.dump`);
+    if (!existsSync(backup)) {
+      console.log('Backing up local integration database before migrations...');
+      await execute(join(pgBin, 'pg_dump'), ['--format=custom', '--file', backup], {
+        env: { ...pgEnv, PGDATABASE: 'faq_go' },
+      });
+      chmodSync(backup, 0o600);
+    }
+  }
   console.log('Applying backend migrations...');
   await execute(migrationBinary, [], {
     env: {
@@ -304,6 +318,8 @@ try {
       AUTH_ORIGIN: origin,
       AUTH_ALLOW_INSECURE_HTTP: 'true',
       AGENT_CURSOR_KEY: config.cursor,
+      DOCUMENT_STORAGE: documentStorage,
+      AMQP_URL: broker,
       TRIAL_REQUESTS: '25',
       TRIAL_DAYS: '14',
     },
@@ -343,6 +359,10 @@ try {
     `INSERT INTO platform_package_managers(user_id) VALUES('${operator.user_id}') ON CONFLICT DO NOTHING; INSERT INTO platform_support_operators(user_id) VALUES('${operator.user_id}') ON CONFLICT DO NOTHING; INSERT INTO quota_packages(id,name,request_count) VALUES ('00000000-0000-4000-8000-000000000201','Стартовый',1000),('00000000-0000-4000-8000-000000000202','Для команды',5000),('00000000-0000-4000-8000-000000000203','Для бизнеса',10000) ON CONFLICT DO NOTHING;`,
     'faq_go',
   );
+  const fixtures = readFileSync(join(frontend, 'integration/demo-fixtures.sql'), 'utf8')
+    .replaceAll('__ACCOUNT_ID__', owner.account_id)
+    .replaceAll('__CABINET_ORIGIN__', origin);
+  await psql(fixtures, 'faq_go');
   const manifest = {
     backend_sha: backendSha,
     api: `http://127.0.0.1:${apiPort}`,
@@ -353,6 +373,9 @@ try {
     database_role: 'faq_api',
     database_privileges: { superuser: false, update_audit: false, create_tables: false },
     auth_provider: 'local-test-provider',
+    document_storage: documentStorage,
+    ai_enabled: !!process.env.AI_ADDRESS,
+    queue_configured: !!broker,
     ephemeral,
   };
   writeFileSync(join(data, 'manifest.json'), JSON.stringify(manifest, null, 2), { mode: 0o600 });
@@ -372,12 +395,17 @@ try {
         VITE_AUTH_MODE: 'real',
         VITE_AGENTS_MODE: 'real',
         VITE_API_MODE: 'mock',
+        VITE_MOCK_API: 'false',
         VITE_API_URL: '/api',
         API_PROXY_TARGET: manifest.api,
       },
     },
   );
   await waitFor(() => ready(origin), 'frontend');
+  if (documentStorage === 'postgres')
+    console.log(
+      'Documents are stored in PostgreSQL. Indexing requires a live RabbitMQ and AI worker; without them jobs remain pending.',
+    );
   console.log(
     `Go integration ready: ${origin}\nBackend: ${backendSha}\nDatabase: schema ${manifest.schema}, role faq_api\nAuthentication provider: local test substitute (not cloud Supabase)`,
   );

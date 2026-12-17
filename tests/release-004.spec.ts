@@ -372,3 +372,180 @@ test('оператор передаёт основание ручной выда
     { status: 'rejected', reason: 'duplicate_request' },
   ]);
 });
+
+test('чат сам читает готовый ответ без повторной отправки вопроса', async ({ page }) => {
+  await session(page);
+  let sent = 0;
+  let reads = 0;
+  await page.route(`**/api/v1/agents/${agent}/conversations*`, (route) =>
+    route.fulfill({ json: list([conversation(newer)]) }),
+  );
+  await page.route(`**/api/v1/conversations/${newer}/messages?*`, (route) => {
+    if (!sent) return route.fulfill({ json: list([]) });
+    reads++;
+    return route.fulfill({
+      json: list([
+        {
+          id: messageID,
+          conversation_id: newer,
+          question,
+          status: reads >= 2 ? 'completed' : 'generating',
+          answer: reads >= 2 ? 'Готовый ответ после ожидания.' : null,
+          created_at: created,
+        },
+      ]),
+    });
+  });
+  await page.route(`**/api/v1/agents/${agent}/test-chat/messages`, (route) => {
+    sent++;
+    return route.fulfill({ status: 202, json: operation });
+  });
+  await page.goto(`/#/app/projects/${agent}/test`);
+  await page.getByLabel('Тестовый вопрос').fill(question);
+  await page.getByRole('button', { name: 'Отправить', exact: true }).click();
+  await expect(page.getByText('Готовый ответ после ожидания.', { exact: true })).toBeVisible({
+    timeout: 12000,
+  });
+  expect(sent).toBe(1);
+  await expect(page.getByLabel('Тестовый вопрос')).toBeVisible();
+});
+
+test('чат ждёт AI дольше десяти секунд и показывает итоговый ответ', async ({ page }) => {
+  await session(page);
+  await page.route(`**/api/v1/agents/${agent}/conversations*`, (route) =>
+    route.fulfill({ json: list([conversation(newer)]) }),
+  );
+  await page.route(`**/api/v1/conversations/${newer}/messages?*`, (route) =>
+    route.fulfill({ json: list([]) }),
+  );
+  await page.route(`**/api/v1/agents/${agent}/test-chat/messages`, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 11000));
+    await route.fulfill({
+      json: {
+        message_id: messageID,
+        conversation_id: newer,
+        status: 'completed',
+        answer: 'Ответ после долгой генерации.',
+        remaining_requests: 11,
+        sources: [],
+      },
+    });
+  });
+  await page.goto(`/#/app/projects/${agent}/test`);
+  await page.getByLabel('Тестовый вопрос').fill(question);
+  await page.getByRole('button', { name: 'Отправить', exact: true }).click();
+  await expect(page.getByText('Ответ после долгой генерации.', { exact: true })).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('некорректные данные чата и баланса не ломают кабинет и не показывают чужую историю', async ({
+  page,
+}) => {
+  await session(page);
+  await page.route(`**/api/v1/agents/${agent}/conversations*`, (route) =>
+    route.fulfill({ json: list([conversation(newer)]) }),
+  );
+  await page.route(`**/api/v1/conversations/${newer}/messages?*`, (route) =>
+    route.fulfill({
+      json: list([
+        {
+          id: messageID,
+          conversation_id: older,
+          question: 'Чужой секретный вопрос',
+          answer: 'Чужой ответ',
+          status: 'completed',
+          created_at: created,
+        },
+      ]),
+    }),
+  );
+  await page.route('**/api/v1/packages/balance', (route) =>
+    route.fulfill({ json: { account_id: account, remaining_requests: 'не число' } }),
+  );
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(`/#/app/projects/${agent}/test`);
+  await expect(page.getByRole('alert')).toContainText('Не удалось прочитать данные чата');
+  await expect(page.getByText('Чужой секретный вопрос')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Баланс обращений' })).toContainText('—');
+  expect(errors).toEqual([]);
+});
+
+test('ссылка на пополнение открывает оператору заполненную заявку, права проверяет API', async ({
+  page,
+}) => {
+  await session(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (value: string) => {
+          (window as Window & { copiedLink?: string }).copiedLink = value;
+        },
+      },
+    });
+  });
+  await page.route('**/api/v1/packages?*', (route) =>
+    route.fulfill({ json: list([{ id: packageID, name: 'Пакет', requests: 25 }]) }),
+  );
+  await page.route('**/api/v1/package-requests?*', (route) =>
+    route.fulfill({ json: list([packageRequest]) }),
+  );
+  await page.route(`**/api/v1/platform/package-requests/${requestID}`, (route) =>
+    route.fulfill({ status: 403, json: { code: 'forbidden', message: 'Нет доступа' } }),
+  );
+  await page.goto('/#/app/tokens');
+  await page.getByRole('button', { name: 'Ссылка для оператора', exact: true }).click();
+  const link = await page.evaluate(() => (window as Window & { copiedLink?: string }).copiedLink!);
+  expect(link).toContain(`/app/platform/package-requests?id=${requestID}`);
+  await page.goto(link);
+  await expect(page.getByLabel('UUID заявки', { exact: true })).toHaveValue(requestID);
+  await page.getByLabel('Идентификатор внешнего заказа').fill('ORDER-123');
+  await page.getByRole('button', { name: 'Сохранить решение' }).click();
+  await expect(page.getByRole('alert')).toContainText('Недостаточно прав');
+});
+
+test('ответ кабинетного чата показывает проверенную сервером цитату', async ({ page }) => {
+  await session(page);
+  await page.route(`**/api/v1/agents/${agent}/conversations*`, (route) =>
+    route.fulfill({ json: list([conversation(newer)]) }),
+  );
+  await page.route(`**/api/v1/conversations/${newer}/messages?*`, (route) =>
+    route.fulfill({ json: list([]) }),
+  );
+  await page.route(`**/api/v1/agents/${agent}/test-chat/messages`, (route) =>
+    route.fulfill({
+      json: {
+        message_id: messageID,
+        conversation_id: newer,
+        status: 'completed',
+        answer: 'Доставка занимает три дня.',
+        has_answer: true,
+        knowledge_revision: 2,
+        remaining_requests: 11,
+        sources: [
+          {
+            citation_id: 'cite_1',
+            display_name: 'delivery.txt',
+            locator: 'Фрагмент 1',
+            excerpt: 'Доставка по Воронежу занимает три дня.',
+            document_id: packageID,
+            document_version: 1,
+            knowledge_revision: 2,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto(`/#/app/projects/${agent}/test`);
+  await page.getByLabel('Тестовый вопрос').fill('Сколько занимает доставка?');
+  await page.getByRole('button', { name: 'Отправить', exact: true }).click();
+  await expect(page.getByText('Доставка занимает три дня.', { exact: true })).toBeVisible();
+  const sources = page.getByRole('region', { name: 'Источники ответа' });
+  await sources.getByText('delivery.txt · Фрагмент 1', { exact: true }).click();
+  await expect(
+    sources.getByText('Доставка по Воронежу занимает три дня.', { exact: true }),
+  ).toBeVisible();
+});

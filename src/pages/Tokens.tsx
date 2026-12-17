@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Link, useOutletContext } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
+import { OperatorRequestLink } from '../components/OperatorRequestLink';
 import { useSession } from '../auth/AuthProvider';
 import { useRetry } from '../api/retry';
 import { Button, Heading, Panel, Select } from '../ui';
@@ -232,6 +233,7 @@ export function Tokens() {
             {requests?.map((item) => (
               <li key={item.id}>
                 <RequestStatus item={item} />
+                {item.status === 'pending' && <OperatorRequestLink id={item.id} kind="package" />}
                 {item.status === 'pending' && (
                   <Button disabled={busy} variant="secondary" onClick={() => void cancel(item.id)}>
                     Отменить заявку
@@ -258,6 +260,14 @@ const decisionOptions = [
 ] as const;
 
 export function PackageOperator() {
+  const { user } = useSession();
+  const [params] = useSearchParams();
+  const initialId = params.get('id') ?? '';
+  return (
+    <PackageDecision key={`${user?.id}:${user?.accountId}:${initialId}`} initialId={initialId} />
+  );
+}
+function PackageDecision({ initialId }: { initialId: string }) {
   const { refresh } = useBalance();
   const [action, setAction] = useState('external_order');
   const { user } = useSession();
@@ -267,9 +277,12 @@ export function PackageOperator() {
   );
   const [result, setResult] = useState<PackageRequest & { replayed: boolean }>();
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState('');
 
   async function decide(current: NonNullable<typeof attempt>) {
+    if (busyRef.current) return;
+    busyRef.current = true;
     saveAttempt(current);
     setError('');
     setResult(undefined);
@@ -280,6 +293,7 @@ export function PackageOperator() {
     } catch (failure) {
       setError(cabinetError(failure));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -325,7 +339,13 @@ export function PackageOperator() {
         >
           <fieldset className="package-operator__fields" disabled={!!attempt || busy}>
             <label className="field">
-              UUID заявки <input required name="id" pattern={uuidPattern} />
+              UUID заявки{' '}
+              <input
+                required
+                name="id"
+                pattern={uuidPattern}
+                defaultValue={attempt?.id ?? initialId}
+              />
             </label>
             <label className="field">
               Действие
