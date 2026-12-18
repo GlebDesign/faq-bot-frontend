@@ -25,6 +25,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { StoreProvider, useStore } from './store';
+import { ProjectPublication } from './components/ProjectPublication';
 import { Avatar, Badge, Brand, Button } from './ui';
 import { Auth, Landing } from './pages/Auth';
 import { Dashboard, Overview, ProjectForm } from './pages/Projects';
@@ -385,6 +386,7 @@ export function ProjectLayout() {
             </NavLink>
           ))}
       </nav>
+      {isLiveCabinet && <ProjectPublication key={id} id={id!} />}
       {setup && (
         <div className="steps">
           <span className="text text--muted text--small">Настройка проекта</span>

@@ -8,6 +8,11 @@ export type Project = {
   revision?: number;
   status?: 'draft' | 'published' | 'deleted';
   publicId?: string;
+  knowledgeRevision?: number;
+  activeKnowledgeRevision?: number;
+  configRevision?: number;
+  publishedConfigRevision?: number;
+  publicSourcesEnabled?: boolean;
 };
 export type Document = {
   id: string;

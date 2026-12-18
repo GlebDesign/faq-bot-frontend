@@ -1,0 +1,37 @@
+.project-publication {
+  display: grid;
+  gap: 12px;
+  padding: 16px 0;
+  margin-bottom: 12px;
+}
+.project-publication__row {
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.project-publication__row p {
+  flex: 1 1 280px;
+  margin: 0;
+}
+.project-publication__link {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.project-publication__field {
+  flex: 1 1 280px;
+  min-width: 0;
+  margin: 0;
+}
+.project-publication__link .text-link {
+  align-self: center;
+}
+@media (max-width: 640px) {
+  .project-publication__row > .button,
+  .project-publication__link > .button {
+    width: 100%;
+  }
+  .project-publication__field {
+    flex-basis: 100%;
+  }
+}

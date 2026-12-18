@@ -47,6 +47,9 @@ export function Testing() {
 }
 
 function TestChat({ agent, scope }: { agent: string; scope: string }) {
+  const { db } = useStore();
+  const canSend =
+    !isLiveCabinet || db.projects.find((item) => item.id === agent)?.status === 'published';
   const { refresh } = useBalance();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selection, setSelection] = useState('');
@@ -83,6 +86,7 @@ function TestChat({ agent, scope }: { agent: string; scope: string }) {
   }, [agent, listAttempt]);
 
   async function create() {
+    if (!canSend) return;
     const key = creation?.key ?? operationKey();
     saveCreation({ key });
     setCreateError('');
@@ -117,12 +121,17 @@ function TestChat({ agent, scope }: { agent: string; scope: string }) {
           <h3>Тестовый чат</h3>
           <Button
             type="button"
-            disabled={loading || creating || !!listError}
+            disabled={loading || creating || !!listError || !canSend}
             onClick={() => void create()}
           >
             {creation && !creating ? 'Повторить создание' : 'Новый диалог'}
           </Button>
         </div>
+        {!canSend && (
+          <p role="status">
+            Отправка вопросов недоступна: бот ещё не опубликован. Нажмите «Опубликовать бота» выше.
+          </p>
+        )}
         {loading && <p role="status">Загружаем диалоги…</p>}
         {listError && (
           <>
@@ -163,6 +172,7 @@ function TestChat({ agent, scope }: { agent: string; scope: string }) {
                   id={selection}
                   storageKey={`faq-chat-retry:${scope}:${selection}`}
                   onResult={refresh}
+                  canSend={canSend}
                 />
               )}
             </>
@@ -181,11 +191,13 @@ function ChatHistory({
   id,
   storageKey,
   onResult,
+  canSend,
 }: {
   agent: string;
   id: string;
   storageKey: string;
   onResult: () => void;
+  canSend: boolean;
 }) {
   const [history, setHistory] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -243,6 +255,7 @@ function ChatHistory({
   }, [history, reply]);
 
   async function send() {
+    if (!canSend) return;
     const current = attempt ?? { text: message, key: operationKey() };
     if (!current.text.trim() || [...current.text].length > 4000 || sendingRef.current) return;
     sendingRef.current = true;
@@ -332,7 +345,7 @@ function ChatHistory({
           {sendError && <p role="alert">{sendError}</p>}
           {attempt ? (
             <Button
-              disabled={sending || loading}
+              disabled={sending || loading || (!pending && !canSend)}
               onClick={() => (pending ? setVersion((value) => value + 1) : void send())}
             >
               {sending ? 'Отправляем…' : pending ? 'Проверить ответ' : 'Повторить отправку'}
@@ -352,11 +365,14 @@ function ChatHistory({
                 placeholder="Задайте вопрос агенту…"
                 required
                 autoComplete="off"
+                disabled={!canSend}
               />
               <Button
                 variant="dark"
                 aria-label="Отправить"
-                disabled={loading || sending || !message.trim() || [...message].length > 4000}
+                disabled={
+                  !canSend || loading || sending || !message.trim() || [...message].length > 4000
+                }
               >
                 <Send size={16} aria-hidden="true" /> <span>Отправить</span>
               </Button>

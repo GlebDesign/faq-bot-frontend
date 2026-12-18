@@ -1,7 +1,8 @@
 import { ApiError, httpRequest } from '../api';
 import { getCSRF } from '../auth/api';
 import type { Project } from '../types';
-import type { Agent, AgentCleanup, AgentInput, AgentPage } from './contracts';
+import type { Agent, AgentCleanup, AgentInput, AgentPage, PublishAgentInput } from './contracts';
+import { cabinetMutation } from './cabinet';
 
 function validateAgent(agent: Agent): Agent {
   if (
@@ -30,6 +31,11 @@ export function projectFromAgent(agent: Agent): Project {
     revision: agent.revision,
     status: agent.status,
     publicId: agent.public_id,
+    knowledgeRevision: agent.knowledge_revision,
+    activeKnowledgeRevision: agent.active_knowledge_revision,
+    configRevision: agent.config_revision,
+    publishedConfigRevision: agent.published_config_revision,
+    publicSourcesEnabled: agent.public_sources_enabled,
     active: agent.status === 'published',
     progress: agent.status === 'published' ? 100 : agent.knowledge_revision > 0 ? 60 : 0,
   };
@@ -65,7 +71,36 @@ export const agentsApi = {
     return [...items.values()];
   },
   async get(id: string): Promise<Project> {
-    return projectFromAgent(await httpRequest<Agent>(`/v1/agents/${encodeURIComponent(id)}`));
+    const project = projectFromAgent(
+      await httpRequest<Agent>(`/v1/agents/${encodeURIComponent(id)}`),
+    );
+    if (project.id !== id) throw new ApiError(502, 'Сервер вернул другой проект.');
+    return project;
+  },
+  async publish(id: string, input: PublishAgentInput, key: string): Promise<Project> {
+    if (
+      !Number.isSafeInteger(input.knowledge_revision) ||
+      input.knowledge_revision < 1 ||
+      !Number.isSafeInteger(input.config_revision) ||
+      input.config_revision < 1 ||
+      typeof input.public_sources_enabled !== 'boolean'
+    )
+      throw new ApiError(
+        400,
+        'Не удалось определить версии материалов и настроек. Обновите проект.',
+      );
+    const result = validateAgent(
+      await cabinetMutation<Agent>(
+        `/v1/agents/${encodeURIComponent(id)}/publish`,
+        'POST',
+        key,
+        input,
+      ),
+    );
+    if (result.id !== id || result.status !== 'published')
+      throw new ApiError(502, 'Сервер не подтвердил публикацию бота. Обновите данные проекта.');
+    // Replays return the original snapshot; the current server state remains authoritative.
+    return this.get(id);
   },
   async save(input: AgentInput, key: string, project?: Project): Promise<Project> {
     if (project && !project.revision)
@@ -97,6 +132,32 @@ export const agentsApi = {
     return job;
   },
 };
+
+export function publicationErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) return 'Не удалось опубликовать бота. Попробуйте ещё раз.';
+  switch (error.status) {
+    case 400:
+      return error.message;
+    case 401:
+      return 'Сессия истекла. Войдите снова.';
+    case 403:
+      return 'Опубликовать бота может только владелец или администратор компании.';
+    case 404:
+      return 'Бот недоступен или публикация не подключена на сервере.';
+    case 409:
+    case 412:
+      return 'Материалы или настройки изменились. Обновите данные и повторите публикацию.';
+    case 422:
+      return 'Материалы ещё не готовы к публикации. Дождитесь обработки или исправьте ошибки в базе знаний.';
+    case 429:
+      return 'Слишком много запросов. Подождите немного и повторите публикацию.';
+    case 500:
+    case 503:
+      return 'Публикация временно недоступна. Попробуйте ещё раз.';
+    default:
+      return error.message;
+  }
+}
 
 export function projectErrorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return 'Не удалось выполнить действие. Попробуйте ещё раз.';

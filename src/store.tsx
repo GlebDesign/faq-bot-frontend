@@ -5,7 +5,7 @@ import type { DB, Project } from './types';
 import type { User } from './types';
 import { isDemoAuth, saveLocalProfile, useSession } from './auth/AuthProvider';
 import { agentsApi, projectErrorMessage } from './api/agents';
-import type { AgentInput } from './api/contracts';
+import type { AgentInput, PublishAgentInput } from './api/contracts';
 export const usesProjectsAPI = !isDemoAuth && import.meta.env.VITE_AGENTS_MODE !== 'mock';
 type Store = {
   db: DB;
@@ -18,6 +18,7 @@ type Store = {
   loadProject: (id: string) => Promise<Project>;
   saveProject: (input: AgentInput, key: string, project?: Project) => Promise<Project>;
   deleteProject: (id: string, key: string) => Promise<void>;
+  publishProject: (id: string, input: PublishAgentInput, key: string) => Promise<Project>;
 };
 const Context = createContext<Store>(null!);
 export const useStore = () => useContext(Context);
@@ -162,12 +163,18 @@ function WorkspaceStore({
         if (!project) throw new ApiError(404, 'Проект не найден');
         return project;
       }
+      const version = mutationVersion.current;
       try {
         const project = await agentsApi.get(id);
-        upsertProject(project);
+        if (mounted.current && version === mutationVersion.current) upsertProject(project);
         return project;
       } catch (error) {
-        if (error instanceof ApiError && error.status === 404)
+        if (
+          mounted.current &&
+          version === mutationVersion.current &&
+          error instanceof ApiError &&
+          error.status === 404
+        )
           commit({
             ...dbRef.current,
             projects: dbRef.current.projects.filter((item) => item.id !== id),
@@ -238,6 +245,20 @@ function WorkspaceStore({
     }
     commit(next);
   };
+  const publishProject: Store['publishProject'] = async (id, input, key) => {
+    mutationVersion.current++;
+    try {
+      const project = await agentsApi.publish(id, input, key);
+      if (!mounted.current)
+        throw new ApiError(409, 'Сессия изменилась. Повторите действие в текущем аккаунте.');
+      mutationVersion.current++;
+      upsertProject(project);
+      return project;
+    } catch (error) {
+      checkSession(error);
+      throw error;
+    }
+  };
   return (
     <Context.Provider
       value={{
@@ -251,6 +272,7 @@ function WorkspaceStore({
         loadProject,
         saveProject,
         deleteProject,
+        publishProject,
       }}
     >
       {children}

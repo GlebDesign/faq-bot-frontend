@@ -14,3 +14,9 @@ export type Agent = AgentInput & {
 };
 export type AgentPage = { items: Agent[]; next_cursor: string | null };
 export type AgentCleanup = { id: string; status: 'pending'; error_code: string | null };
+/** Publication request agreed with feat/bot-publication-and-widget-chat. */
+export type PublishAgentInput = {
+  knowledge_revision: number;
+  config_revision: number;
+  public_sources_enabled: boolean;
+};
